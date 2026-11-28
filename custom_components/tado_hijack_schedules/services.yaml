@@ -1,0 +1,17 @@
+sync_zone:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: climate
+          integration: tado_hijack
+          multiple: true
+    direction:
+      default: reconcile
+      selector:
+        select:
+          options:
+            - reconcile
+            - pull
+            - push

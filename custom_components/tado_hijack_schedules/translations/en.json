@@ -1,0 +1,75 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heating schedules",
+        "description": "Pick the Tado zones to manage. Each gets a schedule helper (schedule.heating_ROOM) seeded from its current Tado plan and kept in sync both ways.",
+        "data": {
+          "zones": "Zones",
+          "timetable_mode": "Tado timetable"
+        },
+        "data_description": {
+          "timetable_mode": "Per weekday always writes Tado's seven-day timetable. Simplest picks one-day or Mon-Fri/Sat/Sun when the week allows, which uses fewer API calls."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Already configured.",
+      "single_instance_allowed": "Already configured.",
+      "hijack_missing": "Tado Hijack is not loaded. Install and set it up first.",
+      "no_zones": "No Tado Hijack heating zones with a weekly plan were found."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Heating schedules",
+        "data": {
+          "zones": "Zones",
+          "timetable_mode": "Tado timetable",
+          "debounce_seconds": "Wait after an edit before sending",
+          "confirm_timeout_seconds": "Wait for Tado to confirm"
+        }
+      }
+    }
+  },
+  "selector": {
+    "timetable_mode": {
+      "options": {
+        "seven_day": "Per weekday",
+        "auto": "Simplest that fits"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "schedule_sync": {
+        "name": "Schedule sync",
+        "state": {
+          "in_sync": "In sync",
+          "pending": "Pending",
+          "pushing": "Sending to Tado",
+          "conflict": "Conflict",
+          "error": "Error",
+          "waiting_for_tado": "Waiting for Tado plan"
+        }
+      }
+    }
+  },
+  "services": {
+    "sync_zone": {
+      "name": "Sync zone",
+      "description": "Force a sync between a zone's schedule helper and Tado.",
+      "fields": {
+        "entity_id": {
+          "name": "Zone",
+          "description": "Tado climate entity of a managed zone."
+        },
+        "direction": {
+          "name": "Direction",
+          "description": "reconcile compares both sides; pull copies Tado into the helper (recreating it if deleted); push sends the helper to Tado."
+        }
+      }
+    }
+  }
+}

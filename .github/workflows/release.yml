@@ -1,0 +1,24 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches manifest and card versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          manifest=$(jq -r .version custom_components/tado_hijack_schedules/manifest.json)
+          card=$(grep -o 'const VERSION = "[^"]*"' frontend/src/card.ts | cut -d'"' -f2)
+          echo "tag=$tag manifest=$manifest card=$card"
+          test "$tag" = "$manifest" && test "$tag" = "$card"
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true

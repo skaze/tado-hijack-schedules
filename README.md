@@ -1,21 +1,87 @@
-# tado-hijack-schedules
+# Tado Hijack Schedules
 
-Heating and hot-water schedules for the house's Tado zones, kept as code.
-Home Assistant talks to Tado through the **Tado Hijack** integration ("Tado Bridge" entities).
+Edit Tado heating schedules from Home Assistant, and keep them in step with the Tado app.
 
-## Layout
+- **One schedule helper per room** (`schedule.heating_<room>`), seeded from the room's current Tado weekly plan. Each block carries its temperature; gaps are heating off.
+- **Two-way sync.** Edit the helper (with the card, HA's helper dialog or an automation) and the change goes to Tado. Edit in the Tado app and the helper follows.
+- **A dashboard card** showing every room across 24 hours, plus a per-room editor: drag block edges (15-minute snap), tap a block to set a temperature or turn it off, split and merge blocks, copy a day to other days and rooms, review the changes and then save.
 
-| Path | What |
-|---|---|
-| `zones.yaml` | Every Tado zone, keyed by its HA `climate.*` entity_id |
-| `schedules/` | One file per zone (`<entity_id>.yaml`): the intended weekly schedule |
+It sits on top of [Tado Hijack](https://github.com/banter240/tado_hijack), which does the Tado API work (`tado_hijack.set_schedule` and the `calendar.*_zone_plan` cache). This integration makes no Tado API calls of its own.
 
-## Status
+| House view | Room editor |
+| --- | --- |
+| ![House view](docs/house.png) | ![Room editor](docs/room.png) |
 
-Initial setup only. No schedules captured yet. Next steps:
+## Requirements
 
-1. Export each zone's current Tado schedule into `schedules/`.
-2. Decide on the apply path (Tado Hijack service calls from HA, or a script).
+- Home Assistant 2026.8 or later
+- Tado Hijack, set up, with weekly plans cached. Press *Fetch All Weekly Plans* once, or let your own refresh automation do it.
+
+## Install
+
+1. HACS → ⋮ → **Custom repositories** → add `https://github.com/skaze/tado-hijack-schedules` as an **Integration**.
+2. Download **Tado Hijack Schedules** and restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → Tado Hijack Schedules**, then pick the rooms to manage. Start with one.
+4. Add the card to a dashboard. It loads automatically, with no resource to add:
+
+```yaml
+type: custom:tado-hijack-schedule-card
+title: Heating schedule          # optional
+zones:                           # optional, defaults to every managed room
+  - climate.winnies_room
+sensors:                         # optional, room sensor used for the "now" reading
+  climate.living_room: sensor.living_room_temperature
+quick_temps: [16, 18, 19, 20, 21]  # optional
+min_temp: 12                     # optional, bar-height scale in the room editor
+max_temp: 22
+```
+
+Only admins can edit; everyone else gets a read-only view.
+
+## How the sync decides
+
+For each room the integration remembers the week that both sides last agreed on (`last_synced`, which survives restarts). When either side changes:
+
+| Helper | Tado | Result |
+| --- | --- | --- |
+| changed | unchanged | Pushed to Tado, after a short debounce (default 5 s) |
+| unchanged | changed | Pulled into the helper |
+| changed | changed | **Conflict**: HA wins and is pushed; a notification says which days |
+
+- **Pushes write only what changed.** With the default *Per weekday* timetable, only changed days are written, and days with identical blocks share one call. If the room is still on Tado's one-day or Mon–Fri/Sat/Sun timetable, the first push writes the whole week, then activates seven-day. *Simplest that fits* (in options) picks one-day or Mon–Fri/Sat/Sun when the week allows it.
+- **A push is confirmed** only when Hijack's cached plan equals what was sent. If that doesn't happen within the timeout (default 90 s), the room's plan is fetched once (1–2 API calls); if it still doesn't match, the room goes to `error`.
+- **Pulls only happen when Hijack's cache changes.** Tado-app edits arrive as fast as you refresh plans, so an hourly *Fetch All Weekly Plans* automation means within the hour.
+- **No echo loops.** A pull records the new week before writing the helper, so the helper change it causes is ignored. A push only completes once Tado matches.
+- **First link to an existing helper:** if it differs from Tado, Tado wins (the heating doesn't change) and you're told.
+- **A helper block with no `temperature`** (for example, one added outside the card) puts the room in `error`, and nothing is sent.
+
+## Entities, events, service
+
+- `sensor.<room>_schedule_sync`, attached to the Tado room device: `in_sync`, `pending`, `pushing`, `waiting_for_tado`, `conflict` or `error`. Attributes give the linked helper, the last push and pull, and the last message.
+- Event `tado_hijack_schedules_event`, with `type` one of `created`, `pulled`, `pushed`, `conflict`, `error` or `linked`, plus `climate`, `helper`, `zone`, `days` and `message`. Use it to send notifications your own way.
+- Service `tado_hijack_schedules.sync_zone` (`entity_id`, `direction: reconcile | pull | push`). `pull` also recreates a deleted helper.
+- Websocket commands used by the card: `tado_hijack_schedules/zones`, `/subscribe`, and `/save` (admin only).
+
+## Notes and limits
+
+- Hot water isn't managed.
+- Home Assistant has no service for writing schedule helpers. The integration uses the same storage collection that HA's helper dialog writes through, which it finds behind the `schedule/update` websocket command, so validation and storage are HA's own. That lookup depends on a core internal. It's isolated in `helper_store.py` and tested against real HA; if a future HA release changes it, setup fails with a clear error and Tado is left untouched.
+- Times are whole minutes and the card snaps to 15. Temperatures follow the room's step (0.5 °C on Tado).
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements_test.txt
+pytest -q && ruff check .
+
+cd frontend && npm ci
+npm test && npm run typecheck && npm run build   # writes the bundled card into custom_components/
+```
+
+The built card (`custom_components/tado_hijack_schedules/frontend/heating-schedule-card.js`) is committed so that HACS installs need no build step; CI fails if it is stale. To release, bump `version` in `manifest.json` and `VERSION` in `frontend/src/card.ts`, rebuild, then tag `vX.Y.Z`.
+
+MIT licence.
 
 ## Secrets
 

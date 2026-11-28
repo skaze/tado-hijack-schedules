@@ -1,0 +1,285 @@
+"""End-to-end sync tests against real Home Assistant with a fake Tado Hijack."""
+
+from __future__ import annotations
+
+import copy
+from datetime import timedelta
+
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
+
+from custom_components.tado_hijack_schedules.const import DOMAIN, EVENT
+from custom_components.tado_hijack_schedules.helper_store import HelperStore
+from custom_components.tado_hijack_schedules.model import (
+    helper_days_from_week,
+    normalise_day,
+    week_from_helper,
+    week_from_tado_plan,
+    week_to_json,
+)
+
+from .conftest import CALENDAR, CLIMATE, HELPER, FakeHijack
+from .test_model import WINNIE_PLAN
+
+STATUS = "sensor.winnies_room_schedule_sync"
+
+
+async def _settle(hass: HomeAssistant, seconds: float = 2) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _helper_week(hass: HomeAssistant):
+    item = HelperStore(hass).get("heating_winnies_room")
+    assert item is not None
+    return week_from_helper(item)
+
+
+async def test_setup_creates_helper_from_tado(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    state = hass.states.get(HELPER)
+    assert state is not None
+    assert state.name == "Heating Winnie’s Room"
+    assert _helper_week(hass) == week_from_tado_plan(WINNIE_PLAN)
+    assert hass.states.get(STATUS).state == "in_sync"
+    assert hijack.calls == []
+
+
+async def test_helper_edit_pushes_to_tado(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    events = async_capture_events(hass, EVENT)
+    week = _helper_week(hass)
+    week["tuesday"] = normalise_day([(0, 420, 16), (420, 1320, 19), (1320, 1440, 16)])
+    store = HelperStore(hass)
+    await store.async_update(
+        "heating_winnies_room",
+        "Heating Winnie’s Room",
+        None,
+        helper_days_from_week(week),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(STATUS).state == "pending"
+    await _settle(hass)
+
+    # Zone was three_day, so the whole week goes to seven_day, grouped by blocks.
+    assert [c["days"] for c in hijack.calls] == [
+        ["monday", "wednesday", "thursday", "friday"],
+        ["tuesday"],
+        ["saturday", "sunday"],
+    ]
+    assert [c.get("activate", False) for c in hijack.calls] == [False, False, True]
+    assert hijack.timetable == "seven_day"
+    assert week_from_tado_plan(hass.states.get(CALENDAR).attributes["plan"]) == week
+    assert hass.states.get(STATUS).state == "in_sync"
+    pushed = [e for e in events if e.data["type"] == "pushed"]
+    assert pushed and pushed[0].data["days"] == ["tuesday"]
+    # No echo: the helper was not rewritten by a pull.
+    assert not [e for e in events if e.data["type"] == "pulled"]
+
+    # A second edit on seven_day only writes the changed day.
+    hijack.calls.clear()
+    week["sunday"] = normalise_day([(0, 1440, 15)])
+    await store.async_update(
+        "heating_winnies_room",
+        "Heating Winnie’s Room",
+        None,
+        helper_days_from_week(week),
+    )
+    await _settle(hass)
+    assert [c["days"] for c in hijack.calls] == [["sunday"]]
+
+
+async def test_tado_change_pulls_into_helper(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    plan = copy.deepcopy(WINNIE_PLAN)
+    plan["sunday"][3]["temperature"] = 21
+    hijack.plans["three_day"] = plan
+    hijack.publish()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _helper_week(hass)["sunday"] == week_from_tado_plan(plan)["sunday"]
+    assert hijack.calls == []
+    assert hass.states.get(STATUS).state == "in_sync"
+    # The helper write from the pull must not be pushed back.
+    await _settle(hass)
+    assert hijack.calls == []
+
+
+async def test_conflict_keeps_ha_and_notifies(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack, monkeypatch
+) -> None:
+    events = async_capture_events(hass, EVENT)
+    created = []
+    from homeassistant.components import persistent_notification
+
+    orig = persistent_notification.async_create
+
+    def _capture(hass_, message, title=None, notification_id=None):
+        created.append(notification_id)
+        orig(hass_, message, title, notification_id)
+
+    monkeypatch.setattr(
+        "custom_components.tado_hijack_schedules.sync.persistent_notification.async_create",
+        _capture,
+    )
+    week = _helper_week(hass)
+    week["monday"] = normalise_day([(0, 1440, 18)])
+    await HelperStore(hass).async_update(
+        "heating_winnies_room",
+        "Heating Winnie’s Room",
+        None,
+        helper_days_from_week(week),
+    )
+    # Tado changes Saturday before the debounce fires.
+    plan = copy.deepcopy(hijack.plans["three_day"])
+    plan["saturday"][0]["temperature"] = 12
+    hijack.plans["three_day"] = plan
+    hijack.publish()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _settle(hass)
+
+    assert any(e.data["type"] == "conflict" for e in events)
+    assert week_from_tado_plan(hass.states.get(CALENDAR).attributes["plan"]) == week
+    assert _helper_week(hass) == week
+    assert f"{DOMAIN}_14_conflict" in created
+
+
+async def test_unconfirmed_push_fetches_then_errors(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    hijack.accept_writes = False
+    week = _helper_week(hass)
+    week["friday"] = normalise_day([(0, 1440, 20)])
+    await HelperStore(hass).async_update(
+        "heating_winnies_room",
+        "Heating Winnie’s Room",
+        None,
+        helper_days_from_week(week),
+    )
+    await _settle(hass)
+    await _settle(hass, 5)
+    assert hijack.fetches == 1
+    state = hass.states.get(STATUS)
+    assert state.state == "error"
+    assert "did not confirm" in state.attributes["message"]
+
+
+async def test_invalid_helper_is_an_error(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    days = helper_days_from_week(_helper_week(hass))
+    days["monday"].append({"from": "23:00:00", "to": "23:30:00"})
+    days["monday"][-2]["to"] = "23:00:00"
+    await HelperStore(hass).async_update(
+        "heating_winnies_room", "Heating Winnie’s Room", None, days
+    )
+    await _settle(hass)
+    state = hass.states.get(STATUS)
+    assert state.state == "error"
+    assert "no temperature" in state.attributes["message"]
+    assert hijack.calls == []
+
+
+async def test_restart_keeps_sync_state(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    assert await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(STATUS).state == "in_sync"
+    assert hijack.calls == []
+
+
+async def test_ws_zones_and_save(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    hijack: FakeHijack,
+    hass_ws_client,
+) -> None:
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/zones"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    zone = msg["result"]["zones"][0]
+    assert zone["climate"] == CLIMATE
+    assert zone["helper"] == HELPER
+    assert zone["status"] == "in_sync"
+    assert zone["week"] == zone["tado_week"]
+
+    week = week_from_tado_plan(WINNIE_PLAN)
+    week["wednesday"] = normalise_day([(0, 360, None), (360, 1440, 17.5)])
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/save", "climate": CLIMATE, "week": week_to_json(week)}
+    )
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    await _settle(hass)
+    assert week_from_tado_plan(hass.states.get(CALENDAR).attributes["plan"]) == week
+
+    bad = week_to_json(week)
+    bad["monday"] = [[0, 600, 16], [500, 1440, 18]]
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/save", "climate": CLIMATE, "week": bad}
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_schedule"
+
+
+async def test_sync_service_pull_recreates_deleted_helper(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.tado_hijack_schedules.helper_store import (
+        get_schedule_collection,
+    )
+
+    await get_schedule_collection(hass).async_delete_item("heating_winnies_room")
+    await hass.async_block_till_done()
+    assert hass.states.get(STATUS).state == "error"
+    await hass.services.async_call(
+        DOMAIN, "sync_zone", {"entity_id": CLIMATE, "direction": "pull"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(STATUS).state == "in_sync"
+    assert er.async_get(hass).async_get_entity_id(
+        "schedule", "schedule", "heating_winnies_room"
+    )
+
+
+async def test_plan_missing_at_start_then_arrives(
+    hass: HomeAssistant, hijack: FakeHijack, options
+) -> None:
+    hass.states.async_set(CALENDAR, "off", {"friendly_name": "Plan"})
+    entry = MockConfigEntry(domain=DOMAIN, options=options, unique_id=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(STATUS).state == "waiting_for_tado"
+    assert hass.states.get(HELPER) is None
+    hijack.publish()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(STATUS).state == "in_sync"
+    assert _helper_week(hass) == week_from_tado_plan(WINNIE_PLAN)
+    assert hijack.calls == []
+
+
+async def test_restart_with_plan_late_recovers(
+    hass: HomeAssistant, integration: MockConfigEntry, hijack: FakeHijack
+) -> None:
+    await hass.config_entries.async_unload(integration.entry_id)
+    hass.states.async_set(CALENDAR, "off", {"friendly_name": "Plan"})
+    assert await hass.config_entries.async_setup(integration.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(STATUS).state == "waiting_for_tado"
+    hijack.publish()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(STATUS).state == "in_sync"
+    assert hijack.calls == []
