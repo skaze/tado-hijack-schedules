@@ -1,0 +1,15 @@
+# Tado zones as exposed by the Tado Hijack integration in Home Assistant.
+# Key = HA entity_id (stable); name = friendly name at time of capture.
+heating:
+  climate.cinema_room:      { name: Cinema Room }
+  climate.conservatory:     { name: Conservatory }
+  climate.dining_room:      { name: Dining Room }
+  climate.guest_bedroom:    { name: Guest Bedroom }
+  climate.hallway_landing:  { name: Hallway & Landing }
+  climate.living_room:      { name: Living Room }
+  climate.main_bedroom:     { name: Main Bedroom }
+  climate.merediths_room:   { name: Meredith’s Room }
+  climate.spare_bedroom:    { name: Spare Bedroom }
+  climate.winnies_room:     { name: Winnie’s Room }
+hot_water:
+  - Hot Water
