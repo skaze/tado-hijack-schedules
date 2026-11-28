@@ -16,3 +16,8 @@ token.json
 __pycache__/
 *.pyc
 .venv/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+frontend/node_modules/

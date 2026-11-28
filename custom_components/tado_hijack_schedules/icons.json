@@ -1,0 +1,4 @@
+{
+  "entity": {"sensor": {"schedule_sync": {"default": "mdi:calendar-sync"}}},
+  "services": {"sync_zone": {"service": "mdi:calendar-sync"}}
+}

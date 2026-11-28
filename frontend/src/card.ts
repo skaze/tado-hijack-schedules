@@ -1,0 +1,579 @@
+import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
+
+import {
+  DAYS,
+  DAY_MINUTES,
+  DAY_SHORT,
+  changedDays,
+  cloneWeek,
+  fmt,
+  mergeNext,
+  moveBoundary,
+  normaliseDay,
+  setTemp,
+  splitBlock,
+  tempColour,
+  type Block,
+  type DayName,
+  type Week,
+} from "./week.ts";
+
+const DOMAIN = "tado_hijack_schedules";
+const VERSION = "0.1.0";
+
+interface Zone {
+  climate: string;
+  name: string;
+  zone_id: string;
+  helper: string;
+  status: string;
+  message: string | null;
+  timetable: string | null;
+  week: Week | null;
+  tado_week: Week | null;
+  min_temp: number;
+  max_temp: number;
+  step: number;
+}
+
+interface CardConfig {
+  type: string;
+  title?: string;
+  zones?: string[];
+  sensors?: Record<string, string>;
+  min_temp?: number;
+  max_temp?: number;
+  quick_temps?: number[];
+}
+
+interface Hass {
+  states: Record<string, { state: string; attributes: Record<string, unknown> }>;
+  config: { time_zone: string };
+  user?: { is_admin: boolean };
+  connection: {
+    subscribeMessage<T>(cb: (msg: T) => void, msg: Record<string, unknown>): Promise<() => void>;
+  };
+  callWS<T>(msg: Record<string, unknown>): Promise<T>;
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  in_sync: "In sync with Tado",
+  pending: "Waiting to send",
+  pushing: "Sending to Tado",
+  conflict: "Conflict",
+  error: "Error",
+  waiting_for_tado: "Waiting for Tado plan",
+};
+
+function nowIn(timeZone: string): { day: DayName; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    weekday: "long",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return {
+    day: get("weekday").toLowerCase() as DayName,
+    minute: Number(get("hour")) * 60 + Number(get("minute")),
+  };
+}
+
+class TadoHijackScheduleCard extends LitElement {
+  static properties = {
+    hass: { attribute: false },
+    _config: { state: true },
+    _zones: { state: true },
+    _day: { state: true },
+    _room: { state: true },
+    _selected: { state: true },
+    _drafts: { state: true },
+    _copyOpen: { state: true },
+    _copyDays: { state: true },
+    _copyRooms: { state: true },
+    _saving: { state: true },
+    _error: { state: true },
+    _now: { state: true },
+  };
+
+  hass?: Hass;
+  private _config!: CardConfig;
+  private _zones: Zone[] = [];
+  private _day: DayName = "monday";
+  private _room: string | null = null;
+  private _selected: number | null = null;
+  private _drafts: Record<string, Week> = {};
+  private _copyOpen = false;
+  private _copyDays: DayName[] = [];
+  private _copyRooms: string[] = [];
+  private _saving = false;
+  private _error: string | null = null;
+  private _now = 0;
+  private _unsub?: Promise<() => void>;
+  private _timer?: number;
+  private _drag: { index: number; el: HTMLElement } | null = null;
+  private _dayInit = false;
+
+  static getStubConfig(): CardConfig {
+    return { type: "custom:tado-hijack-schedule-card", title: "Heating schedule" };
+  }
+
+  setConfig(config: CardConfig): void {
+    this._config = { min_temp: 12, max_temp: 22, quick_temps: [16, 18, 19, 20, 21], ...config };
+  }
+
+  getCardSize(): number {
+    return 2 + Math.ceil(this._zones.length / 2);
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this._timer = window.setInterval(() => (this._now = Date.now()), 60_000);
+    if (this.hass) this._subscribe();
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.clearInterval(this._timer);
+    this._unsub?.then((u) => u()).catch(() => undefined);
+    this._unsub = undefined;
+  }
+
+  protected willUpdate(changed: PropertyValues): void {
+    if (changed.has("hass") && this.hass) {
+      if (!this._dayInit) {
+        this._day = nowIn(this.hass.config.time_zone).day;
+        this._dayInit = true;
+      }
+      this._subscribe();
+    }
+  }
+
+  private _subscribe(): void {
+    if (!this.hass || this._unsub) return;
+    this._unsub = this.hass.connection.subscribeMessage<{ zones: Zone[] }>(
+      (msg) => (this._zones = msg.zones),
+      { type: `${DOMAIN}/subscribe` },
+    );
+    this._unsub.catch((err) => {
+      this._error = `Can't load schedules: ${err?.message ?? err}`;
+      this._unsub = undefined;
+    });
+  }
+
+  // ----- data -----------------------------------------------------------------
+
+  private get _visible(): Zone[] {
+    const only = this._config.zones;
+    return only ? this._zones.filter((z) => only.includes(z.climate)) : this._zones;
+  }
+
+  private _week(zone: Zone): Week | null {
+    return this._drafts[zone.climate] ?? zone.week;
+  }
+
+  private _dirty(zone: Zone): DayName[] {
+    const draft = this._drafts[zone.climate];
+    return draft ? changedDays(zone.week, draft) : [];
+  }
+
+  private _edit(climate: string, day: DayName, blocks: Block[]): void {
+    const zone = this._zones.find((z) => z.climate === climate);
+    const base = this._drafts[climate] ?? zone?.week;
+    if (!base) return;
+    const week = cloneWeek(base);
+    week[day] = blocks;
+    this._drafts = { ...this._drafts, [climate]: week };
+  }
+
+  private _currentTemp(zone: Zone): number | null {
+    const sensor = this._config.sensors?.[zone.climate];
+    const st = sensor ? this.hass?.states[sensor] : this.hass?.states[zone.climate];
+    if (!st) return null;
+    const v = sensor ? Number(st.state) : Number(st.attributes.current_temperature);
+    return Number.isFinite(v) ? v : null;
+  }
+
+  private get _isAdmin(): boolean {
+    return this.hass?.user?.is_admin ?? false;
+  }
+
+  // ----- actions --------------------------------------------------------------
+
+  private async _save(): Promise<void> {
+    if (!this.hass) return;
+    const dirty = this._zones.filter((z) => this._dirty(z).length);
+    this._saving = true;
+    this._error = null;
+    try {
+      for (const zone of dirty) {
+        const week = this._drafts[zone.climate];
+        const clean = {} as Week;
+        for (const d of DAYS) clean[d] = normaliseDay(week[d]);
+        await this.hass.callWS({ type: `${DOMAIN}/save`, climate: zone.climate, week: clean });
+        const { [zone.climate]: _done, ...rest } = this._drafts;
+        this._drafts = rest;
+      }
+    } catch (err) {
+      this._error = (err as { message?: string })?.message ?? String(err);
+    } finally {
+      this._saving = false;
+    }
+  }
+
+  private _discard(): void {
+    this._drafts = {};
+    this._selected = null;
+    this._copyOpen = false;
+  }
+
+  private _applyCopy(): void {
+    if (!this._room) return;
+    const zone = this._zones.find((z) => z.climate === this._room);
+    const src = zone && this._week(zone);
+    if (!src) return;
+    const blocks = src[this._day];
+    const rooms = new Set([this._room, ...this._copyRooms]);
+    for (const climate of rooms) {
+      const days = climate === this._room ? this._copyDays : [this._day, ...this._copyDays];
+      for (const d of new Set(days)) this._edit(climate, d, blocks.map((b) => [...b] as Block));
+    }
+    this._copyOpen = false;
+    this._copyDays = [];
+    this._copyRooms = [];
+  }
+
+  // ----- drag -----------------------------------------------------------------
+
+  private _startDrag(ev: PointerEvent, index: number): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const el = (ev.currentTarget as HTMLElement).closest(".editor") as HTMLElement;
+    this._drag = { index, el };
+    (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
+  }
+
+  private _onDrag(ev: PointerEvent): void {
+    if (!this._drag || !this._room) return;
+    const rect = this._drag.el.getBoundingClientRect();
+    const minute = ((ev.clientX - rect.left) / rect.width) * DAY_MINUTES;
+    const zone = this._zones.find((z) => z.climate === this._room);
+    const week = zone && this._week(zone);
+    if (!week) return;
+    this._edit(this._room, this._day, moveBoundary(week[this._day], this._drag.index, minute));
+  }
+
+  private _endDrag(): void {
+    this._drag = null;
+  }
+
+  // ----- render ---------------------------------------------------------------
+
+  protected render(): TemplateResult {
+    if (!this._config) return html``;
+    const room = this._room ? this._zones.find((z) => z.climate === this._room) : undefined;
+    return html`
+      <ha-card>
+        ${room ? this._renderRoom(room) : this._renderHouse()}
+        ${this._renderFooter()}
+      </ha-card>
+    `;
+  }
+
+  private _renderDays(): TemplateResult {
+    const today = this.hass ? nowIn(this.hass.config.time_zone).day : null;
+    return html`<div class="chips" role="tablist">
+      ${DAYS.map(
+        (d) => html`<button
+          role="tab"
+          aria-selected=${d === this._day}
+          class="chip ${d === this._day ? "on" : ""} ${d === today ? "today" : ""}"
+          @click=${() => {
+            this._day = d;
+            this._selected = null;
+          }}
+        >
+          ${DAY_SHORT[d]}
+        </button>`,
+      )}
+    </div>`;
+  }
+
+  private _axis(): TemplateResult {
+    return html`<div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>`;
+  }
+
+  private _nowLine(): TemplateResult | typeof nothing {
+    if (!this.hass) return nothing;
+    void this._now;
+    const now = nowIn(this.hass.config.time_zone);
+    if (now.day !== this._day) return nothing;
+    return html`<div class="now" style="left:${(now.minute / DAY_MINUTES) * 100}%"></div>`;
+  }
+
+  private _overall(): TemplateResult {
+    const zones = this._visible;
+    const bad = zones.find((z) => z.status === "error" || z.status === "conflict");
+    const busy = zones.find((z) => ["pending", "pushing", "waiting_for_tado"].includes(z.status));
+    const z = bad ?? busy;
+    const cls = bad ? "err" : busy ? "busy" : "ok";
+    const label = z ? `${z.name}: ${STATUS_LABEL[z.status] ?? z.status}` : STATUS_LABEL.in_sync;
+    return html`<span class="status ${cls}" title=${z?.message ?? ""}>${label}</span>`;
+  }
+
+  private _renderHouse(): TemplateResult {
+    return html`
+      <div class="head">
+        <span class="title">${this._config.title ?? "Heating schedule"}</span>
+        ${this._overall()}
+      </div>
+      ${this._renderDays()}
+      <div class="grid">
+        <span></span>${this._axis()}<span></span>
+        ${this._visible.map((zone) => {
+          const week = this._week(zone);
+          const temp = this._currentTemp(zone);
+          const dirty = this._dirty(zone).includes(this._day);
+          return html`
+            <button class="name" @click=${() => this._openRoom(zone)}>
+              ${zone.name}${dirty ? html`<span class="dot" title="Unsaved"></span>` : nothing}
+            </button>
+            <div class="bar" @click=${() => this._openRoom(zone)}>
+              ${week
+                ? week[this._day].map(
+                    ([s, e, t]) => html`<div
+                      class="seg ${t === null ? "off" : ""}"
+                      style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;background:${tempColour(t)}"
+                      title="${fmt(s)}–${fmt(e)} ${t === null ? "off" : `${t} °C`}"
+                    >
+                      ${e - s >= 150 ? (t === null ? "off" : t) : ""}
+                    </div>`,
+                  )
+                : html`<div class="seg missing">${zone.message ?? "No schedule"}</div>`}
+              ${this._nowLine()}
+            </div>
+            <span class="cur ${zone.status === "in_sync" ? "" : "warn"}" title=${zone.message ?? ""}>
+              ${zone.status !== "in_sync" ? "!" : temp !== null ? `${temp.toFixed(1)}°` : ""}
+            </span>
+          `;
+        })}
+      </div>
+      <div class="legend">
+        ${[null, 14, 15, 16, 17, 18, 19, 20, 21].map(
+          (t) => html`<span><i style="background:${tempColour(t)}"></i>${t === null ? "Off" : t}</span>`,
+        )}
+      </div>
+    `;
+  }
+
+  private _openRoom(zone: Zone): void {
+    this._room = zone.climate;
+    this._selected = null;
+    this._copyOpen = false;
+  }
+
+  private _renderRoom(zone: Zone): TemplateResult {
+    const week = this._week(zone);
+    const temp = this._currentTemp(zone);
+    const min = this._config.min_temp ?? 12;
+    const max = this._config.max_temp ?? 22;
+    const height = (t: number | null) =>
+      t === null ? 14 : 22 + (Math.min(max, Math.max(min, t)) - min) / (max - min) * 78;
+    const day = week?.[this._day] ?? [];
+    const editable = this._isAdmin && !!week;
+    return html`
+      <div class="head">
+        <button class="back" aria-label="Back to house" @click=${() => (this._room = null)}>‹</button>
+        <span class="title">${zone.name}</span>
+        <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
+          title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
+      </div>
+      ${this._renderDays()}
+      ${zone.message && zone.status !== "in_sync"
+        ? html`<div class="note ${zone.status === "error" ? "err" : ""}">${zone.message}</div>`
+        : nothing}
+      ${editable
+        ? html`<div class="hint">Drag a boundary to move it (15 min). Tap a block to change it.</div>`
+        : html`<div class="hint">${this._isAdmin ? "No schedule yet." : "Read only: an admin can edit."}</div>`}
+      <div class="editor" @pointermove=${this._onDrag} @pointerup=${this._endDrag} @pointercancel=${this._endDrag}>
+        ${day.map(
+          ([s, e, t], i) => html`<div
+            class="blk ${i === this._selected ? "sel" : ""} ${t === null ? "off" : ""}"
+            style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;height:${height(t)}%;background:${tempColour(t)}"
+            @click=${() => editable && (this._selected = i === this._selected ? null : i)}
+            title="${fmt(s)}–${fmt(e)}"
+          >
+            <span>${e - s >= 60 ? (t === null ? "off" : `${t}°`) : ""}</span>
+          </div>`,
+        )}
+        ${editable
+          ? day.slice(0, -1).map(
+              ([, e], i) => html`<div
+                class="handle"
+                style="left:${(e / DAY_MINUTES) * 100}%"
+                role="slider"
+                aria-label="Boundary ${fmt(e)}"
+                aria-valuenow=${e}
+                @pointerdown=${(ev: PointerEvent) => this._startDrag(ev, i)}
+              ></div>`,
+            )
+          : nothing}
+        ${temp !== null && temp >= min && temp <= max
+          ? html`<div class="curline" style="bottom:${height(temp)}%" title="Now ${temp}°"></div>`
+          : nothing}
+        ${this._nowLine()}
+      </div>
+      ${this._axis()}
+      ${editable && this._selected !== null && day[this._selected]
+        ? this._renderBlockPanel(zone, day, this._selected)
+        : nothing}
+      ${editable ? this._renderCopy(zone) : nothing}
+    `;
+  }
+
+  private _renderBlockPanel(zone: Zone, day: Block[], i: number): TemplateResult {
+    const [s, e, t] = day[i];
+    const step = zone.step || 0.5;
+    // Equal neighbours stay separate while editing; saving normalises them.
+    const set = (v: number | null) => this._edit(zone.climate, this._day, setTemp(day, i, v));
+    const base = t ?? 18;
+    return html`<div class="panel">
+      <div class="panel-head">${fmt(s)}–${fmt(e)} · ${t === null ? "off" : `${t} °C`}</div>
+      <div class="chips">
+        <button class="chip ${t === null ? "on" : ""}" @click=${() => set(null)}>Off</button>
+        ${(this._config.quick_temps ?? []).map(
+          (q) => html`<button class="chip ${t === q ? "on" : ""}" @click=${() => set(q)}>${q}</button>`,
+        )}
+        <button class="chip" aria-label="Cooler" @click=${() => set(Math.max(zone.min_temp, base - step))}>−</button>
+        <button class="chip" aria-label="Warmer" @click=${() => set(Math.min(zone.max_temp, base + step))}>+</button>
+      </div>
+      <div class="chips">
+        <button class="chip" ?disabled=${e - s < 30}
+          @click=${() => this._edit(zone.climate, this._day, splitBlock(day, i))}>Split</button>
+        <button class="chip" ?disabled=${i >= day.length - 1}
+          @click=${() => this._edit(zone.climate, this._day, mergeNext(day, i))}>Merge with next</button>
+      </div>
+    </div>`;
+  }
+
+  private _renderCopy(zone: Zone): TemplateResult {
+    if (!this._copyOpen) {
+      return html`<div class="row"><button class="btn" @click=${() => (this._copyOpen = true)}>
+        Copy ${DAY_SHORT[this._day]} to…</button></div>`;
+    }
+    const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+    return html`<div class="panel">
+      <div class="panel-head">Copy ${zone.name} ${DAY_SHORT[this._day]} to</div>
+      <div class="chips">
+        ${DAYS.filter((d) => d !== this._day).map(
+          (d) => html`<button class="chip ${this._copyDays.includes(d) ? "on" : ""}"
+            @click=${() => (this._copyDays = toggle(this._copyDays, d))}>${DAY_SHORT[d]}</button>`,
+        )}
+      </div>
+      <div class="panel-head">and the same day${this._copyDays.length ? "s" : ""} in</div>
+      <div class="chips">
+        ${this._zones
+          .filter((z) => z.climate !== zone.climate && z.week)
+          .map(
+            (z) => html`<button class="chip ${this._copyRooms.includes(z.climate) ? "on" : ""}"
+              @click=${() => (this._copyRooms = toggle(this._copyRooms, z.climate))}>${z.name}</button>`,
+          )}
+      </div>
+      <div class="row">
+        <button class="btn" @click=${() => (this._copyOpen = false)}>Cancel</button>
+        <button class="btn primary" ?disabled=${!this._copyDays.length && !this._copyRooms.length}
+          @click=${this._applyCopy}>Copy</button>
+      </div>
+    </div>`;
+  }
+
+  private _renderFooter(): TemplateResult | typeof nothing {
+    const dirty = this._zones
+      .map((z) => ({ z, days: this._dirty(z) }))
+      .filter((x) => x.days.length);
+    if (!dirty.length && !this._error) return nothing;
+    return html`
+      ${dirty.length
+        ? html`<div class="changes">
+            <div class="panel-head">Unsaved changes</div>
+            ${dirty.map(
+              ({ z, days }) => html`<div>${z.name}: ${days.map((d) => DAY_SHORT[d]).join(", ")}</div>`,
+            )}
+          </div>`
+        : nothing}
+      ${this._error ? html`<div class="note err">${this._error}</div>` : nothing}
+      ${dirty.length
+        ? html`<div class="row">
+            <button class="btn" @click=${this._discard}>Discard</button>
+            <button class="btn primary" ?disabled=${this._saving} @click=${this._save}>
+              ${this._saving ? "Saving…" : "Save to Tado"}
+            </button>
+          </div>`
+        : nothing}
+    `;
+  }
+
+  static styles = css`
+    ha-card { padding: 12px 14px 14px; }
+    button { font: inherit; color: inherit; }
+    .head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .title { font-size: 16px; font-weight: 500; flex: 1; }
+    .back { border: none; background: none; font-size: 22px; line-height: 1; padding: 0 4px; cursor: pointer; }
+    .status { font-size: 12px; }
+    .status.ok { color: var(--success-color, #43a047); }
+    .status.busy { color: var(--warning-color, #ffa000); }
+    .status.err { color: var(--error-color, #db4437); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+    .chip {
+      font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer;
+      border: 1px solid var(--divider-color, rgba(127,127,127,.4)); background: none;
+      color: var(--secondary-text-color);
+    }
+    .chip.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .chip.today:not(.on) { border-color: var(--primary-color); }
+    .chip:disabled { opacity: .4; cursor: default; }
+    .grid { display: grid; grid-template-columns: minmax(64px, 26%) minmax(0, 1fr) 34px; gap: 5px 6px; align-items: center; margin-top: 6px; }
+    .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color); }
+    .name { border: none; background: none; text-align: left; font-size: 13px; color: var(--secondary-text-color); padding: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--warning-color, #ffa000); margin-left: 4px; vertical-align: middle; }
+    .bar { position: relative; height: 22px; border-radius: 4px; overflow: hidden; background: var(--ths-off, rgba(127,127,127,.18)); cursor: pointer; }
+    .seg { position: absolute; top: 0; bottom: 0; border-right: 1px solid var(--card-background-color, #fff); font-size: 11px; display: flex; align-items: center; justify-content: center; color: #222; overflow: hidden; }
+    .seg.off, .blk.off { color: var(--secondary-text-color); }
+    .seg.missing { position: static; color: var(--secondary-text-color); padding-left: 6px; justify-content: flex-start; }
+    .now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--error-color, #db4437); pointer-events: none; }
+    .cur { font-size: 12px; color: var(--secondary-text-color); text-align: right; }
+    .cur.warn { color: var(--warning-color, #ffa000); font-weight: 600; }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 11px; color: var(--secondary-text-color); }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+    .hint { font-size: 12px; color: var(--secondary-text-color); margin: 4px 0 8px; }
+    .editor { position: relative; height: 120px; touch-action: none; user-select: none; margin-bottom: 4px; }
+    .blk { position: absolute; bottom: 0; border-radius: 4px 4px 0 0; border-right: 1px solid var(--card-background-color, #fff); display: flex; justify-content: center; font-size: 11px; color: #222; cursor: pointer; box-sizing: border-box; }
+    .blk span { padding-top: 3px; }
+    .blk.sel { outline: 2px solid var(--primary-color); outline-offset: 1px; z-index: 1; }
+    .handle { position: absolute; top: 0; bottom: 0; width: 18px; margin-left: -9px; cursor: ew-resize; z-index: 2; }
+    .handle::after { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--primary-color); opacity: .55; }
+    .handle:hover::after { opacity: 1; }
+    .curline { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--secondary-text-color); pointer-events: none; }
+    .panel, .changes { border: 1px solid var(--divider-color, rgba(127,127,127,.4)); border-radius: 8px; padding: 8px 10px; margin-top: 10px; font-size: 13px; }
+    .panel-head { font-size: 12px; color: var(--secondary-text-color); margin-bottom: 2px; }
+    .note { font-size: 12px; padding: 6px 8px; border-radius: 6px; margin: 6px 0; background: rgba(255,160,0,.14); }
+    .note.err { background: rgba(219,68,55,.14); color: var(--error-color, #db4437); }
+    .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+    .btn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--divider-color, rgba(127,127,127,.4)); background: none; cursor: pointer; font-size: 13px; }
+    .btn.primary { border-color: var(--primary-color); color: var(--primary-color); }
+    .btn:disabled { opacity: .5; cursor: default; }
+  `;
+}
+
+if (!customElements.get("tado-hijack-schedule-card")) {
+  customElements.define("tado-hijack-schedule-card", TadoHijackScheduleCard);
+  (window as unknown as { customCards: unknown[] }).customCards ??= [];
+  (window as unknown as { customCards: unknown[] }).customCards.push({
+    type: "tado-hijack-schedule-card",
+    name: "Tado Hijack schedule",
+    description: "View and edit Tado heating schedules for every room.",
+    preview: false,
+  });
+  console.info(`%c tado-hijack-schedule-card ${VERSION} `, "background:#185FA5;color:#fff");
+}

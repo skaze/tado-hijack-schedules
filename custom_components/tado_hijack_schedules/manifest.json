@@ -1,0 +1,15 @@
+{
+  "domain": "tado_hijack_schedules",
+  "name": "Tado Hijack Schedules",
+  "after_dependencies": ["tado_hijack"],
+  "codeowners": ["@skaze"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "persistent_notification", "schedule", "websocket_api"],
+  "documentation": "https://github.com/skaze/tado-hijack-schedules",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/skaze/tado-hijack-schedules/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
