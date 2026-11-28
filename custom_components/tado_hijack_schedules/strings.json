@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Heating schedules",
-        "description": "Pick the Tado zones to manage. Each gets a schedule helper (schedule.heating_<room>) seeded from its current Tado plan and kept in sync both ways.",
+        "description": "Pick the Tado zones to manage. Each gets a schedule helper (schedule.heating_ROOM) seeded from its current Tado plan and kept in sync both ways.",
         "data": {
           "zones": "Zones",
           "timetable_mode": "Tado timetable"
