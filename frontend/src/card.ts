@@ -130,6 +130,7 @@ class TadoHijackScheduleCard extends LitElement {
     _error: { state: true },
     _now: { state: true },
     _active: { state: true },
+    _editorWidth: { state: true },
   };
 
   hass?: Hass;
@@ -151,6 +152,8 @@ class TadoHijackScheduleCard extends LitElement {
   private _drag: { index: number; el: HTMLElement } | null = null;
   /** Boundary being dragged or keyboard-focused: shows the live time readout. */
   private _active: number | null = null;
+  private _editorWidth = 0;
+  private _resize?: ResizeObserver;
   private _dayInit = false;
 
   static getStubConfig(): CardConfig {
@@ -171,8 +174,20 @@ class TadoHijackScheduleCard extends LitElement {
     if (this.hass) this._subscribe();
   }
 
+  protected updated(): void {
+    const editor = this.renderRoot.querySelector(".editor");
+    if (!editor) return;
+    this._resize ??= new ResizeObserver(([entry]) => {
+      const w = Math.round(entry.contentRect.width);
+      if (w && w !== this._editorWidth) this._editorWidth = w;
+    });
+    this._resize.observe(editor);
+  }
+
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._resize?.disconnect();
+    this._resize = undefined;
     window.clearInterval(this._timer);
     this._unsub?.then((u) => u()).catch(() => undefined);
     this._unsub = undefined;
@@ -419,26 +434,52 @@ class TadoHijackScheduleCard extends LitElement {
     </div>`;
   }
 
-  /** Every block's exact times; the times a live drag is moving are lit. */
-  private _renderTimes(day: Block[], editable: boolean): TemplateResult {
+  /**
+   * Dimension track under the bar: each boundary's time, and a dotted
+   * double-headed line across each block with its temperature. Times that
+   * would collide drop to a second (or third) lane. Times a live drag is
+   * moving are lit.
+   */
+  private _renderDims(day: Block[], editable: boolean): TemplateResult {
+    const width = this._editorWidth || 400;
+    const LABEL = 36; // px a time label needs, with a little air
+    const marks = [0, ...day.map((b) => b[1])];
+    const lanes: number[] = []; // right edge (px) of the last label in each lane
+    const placed = marks.map((m, k) => {
+      const x = (m / DAY_MINUTES) * width;
+      const left = k === 0 ? x : k === marks.length - 1 ? x - LABEL : x - LABEL / 2;
+      let lane = lanes.findIndex((edge) => edge <= left);
+      if (lane === -1) {
+        lane = lanes.length;
+        lanes.push(0);
+      }
+      lanes[lane] = left + LABEL;
+      return { m, k, lane };
+    });
     const a = this._active;
-    return html`<ol class="times" aria-label="Times for ${groupLabel(this._room ? this._group(this._zone(this._room)!) : [this._day])}">
+    const laneH = 14;
+    const timesH = lanes.length * laneH;
+    return html`<div class="dims" style="height:${timesH + 20}px" aria-hidden="true">
       ${day.map(([s, e, t], i) => {
-        const startLive = a !== null && i === a + 1;
-        const endLive = a !== null && i === a;
-        return html`<li>
-          <button class="time-row ${i === this._selected ? "sel" : ""} ${startLive || endLive ? "live" : ""}"
-            ?disabled=${!editable}
-            @click=${() => (this._selected = i === this._selected ? null : i)}>
-            <span class="swatch ${t === null ? "off" : ""}" style="background:${tempColour(t)}">${t === null ? "Off" : `${t}°`}</span>
-            <span class="range">
-              <span class=${startLive ? "lit" : ""}>${fmt(s)}</span><span class="dash">–</span><span class=${endLive ? "lit" : ""}>${fmt(e)}</span>
-            </span>
-            <span class="len">${fmtDuration(e - s)}</span>
-          </button>
-        </li>`;
+        const w = ((e - s) / DAY_MINUTES) * width;
+        return html`<div
+          class="dim ${i === this._selected ? "sel" : ""} ${w < 14 ? "tiny" : ""}"
+          style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;top:${timesH + 4}px"
+          @click=${() => editable && (this._selected = i === this._selected ? null : i)}
+        >
+          <i class="ah l"></i><i class="ah r"></i>
+          ${w >= 30 ? html`<span>${t === null ? "off" : `${t}°`}</span>` : nothing}
+        </div>`;
       })}
-    </ol>`;
+      ${placed.map(({ m, k, lane }) => {
+        const lit = a !== null && k === a + 1;
+        const edge = k === 0 ? "first" : k === marks.length - 1 ? "last" : "";
+        return html`<span class="tick ${edge} ${lit ? "lit" : ""}"
+          style="left:${(m / DAY_MINUTES) * 100}%;top:${lane * laneH}px;--drop:${timesH - lane * laneH + 4}px">
+          ${fmt(m)}
+        </span>`;
+      })}
+    </div>`;
   }
 
   // ----- render ---------------------------------------------------------------
@@ -615,8 +656,7 @@ class TadoHijackScheduleCard extends LitElement {
         ${this._nowLine(group)}
         ${editable ? this._renderReadout(day) : nothing}
       </div>
-      ${this._axis()}
-      ${day.length ? this._renderTimes(day, editable) : nothing}
+      ${day.length ? this._renderDims(day, editable) : this._axis()}
       ${editable && this._selected !== null && day[this._selected]
         ? this._renderBlockPanel(zone, day, this._selected)
         : nothing}
@@ -863,23 +903,36 @@ class TadoHijackScheduleCard extends LitElement {
     .readout-lens i, .swatch { flex: none; }
     .readout-lens i { width: 8px; height: 8px; border-radius: 2px; }
     @keyframes readout-in { from { opacity: 0; } }
-    @media (prefers-reduced-motion: reduce) { .readout { animation: none; } .time-row .lit { transition: none; } }
-    .times { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
-    .time-row {
-      width: 100%; display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 12px;
-      padding: 5px 8px 5px 5px; border: none; border-radius: 8px; background: none; cursor: pointer; text-align: left;
-      font-variant-numeric: tabular-nums;
+    @media (prefers-reduced-motion: reduce) { .readout { animation: none; } .tick { transition: none; } }
+    .dims { position: relative; margin: 2px 0 4px; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--secondary-text-color); }
+    .tick { position: absolute; transform: translateX(-50%); white-space: nowrap; line-height: 14px; transition: color .12s; }
+    .tick.first { transform: none; }
+    .tick.last { transform: translateX(-100%); }
+    /* a dotted leader from each time down to its boundary on the dimension line */
+    .tick::after {
+      content: ""; position: absolute; left: 50%; top: 13px; height: calc(var(--drop) - 7px);
+      border-left: 1px dotted currentColor; opacity: .5;
     }
-    .time-row:disabled { cursor: default; }
-    .time-row:not(:disabled):hover { background: var(--secondary-background-color, rgba(127,127,127,.08)); }
-    .time-row.sel { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
-    .time-row:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-    .swatch { height: 24px; border-radius: 6px; display: grid; place-items: center; font-size: 12px; font-weight: 500; color: #222; }
-    .swatch.off { color: var(--secondary-text-color); }
-    .range { font-size: 15px; display: flex; align-items: baseline; }
-    .range .dash { color: var(--secondary-text-color); padding: 0 6px; }
-    .range .lit { color: var(--primary-color); font-weight: 600; transition: color .12s; }
-    .len { font-size: 12px; color: var(--secondary-text-color); }
+    .tick.first::after { left: 0; }
+    .tick.last::after { left: auto; right: 0; }
+    .tick.lit { color: var(--primary-color); font-weight: 600; }
+    .tick.lit::after { opacity: 1; border-left-style: solid; }
+    .dim {
+      position: absolute; height: 14px; display: flex; align-items: center; justify-content: center;
+      box-sizing: border-box; padding: 0 3px; cursor: pointer;
+    }
+    .dim::before {
+      /* dotted shaft between two arrowheads */
+      content: ""; position: absolute; left: 4px; right: 4px; top: 50%;
+      border-top: 1px dotted currentColor; opacity: .7;
+    }
+    .ah { position: absolute; top: 50%; width: 0; height: 0; margin-top: -3px; border: 3px solid transparent; opacity: .8; }
+    .ah.l { left: 1px; border-left: 0; border-right: 4px solid currentColor; }
+    .ah.r { right: 1px; border-right: 0; border-left: 4px solid currentColor; }
+    .dim.tiny::before, .dim.tiny .ah { opacity: .35; }
+    .dim span { position: relative; z-index: 1; padding: 0 4px; background: var(--card-background-color, #fff); color: var(--primary-text-color); font-size: 11px; }
+    .dim.sel { color: var(--primary-color); }
+    .dim.sel span { color: var(--primary-color); font-weight: 600; }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
     .away-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
