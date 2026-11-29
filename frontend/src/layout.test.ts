@@ -5,6 +5,7 @@ import {
   DAYS,
   applyLayout,
   bestLayout,
+  fmtDuration,
   groupLabel,
   groupOf,
   layoutFits,
@@ -72,4 +73,11 @@ test("setDays copies blocks without sharing arrays", () => {
   out.sunday[0][2] = 99;
   assert.equal(work[0][2], 16);
   assert.deepEqual(w.sunday, home); // input not mutated
+});
+
+test("fmtDuration", () => {
+  assert.equal(fmtDuration(45), "45 min");
+  assert.equal(fmtDuration(120), "2 h");
+  assert.equal(fmtDuration(645), "10 h 45");
+  assert.equal(fmtDuration(1440), "24 h");
 });

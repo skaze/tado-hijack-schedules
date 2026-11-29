@@ -181,6 +181,14 @@ export function fmt(minutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
+/** A block length for people: "45 min", "2 h", "10 h 45". */
+export function fmtDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h} h ${String(m).padStart(2, "0")}` : `${h} h`;
+}
+
 /** Cool-to-warm fill colours, one per whole degree from 13 °C to 21 °C. */
 const RAMP = [
   "#9ecae1", // <=13
