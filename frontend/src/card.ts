@@ -837,12 +837,15 @@ class TadoHijackScheduleCard extends LitElement {
       </div>
       ${day.length ? this._renderDims(day, editable) : this._axis()}
       ${this._overlay ? this._renderActualKey(zone) : nothing}
+      <div class="under">
+        ${this._renderWarmKey(zone, day)}
+        ${editable && !this._copyOpen ? this._renderCopy(zone) : nothing}
+      </div>
       ${editable && this._selected !== null && day[this._selected]
         ? this._renderBlockPanel(zone, day, this._selected)
         : nothing}
-      ${editable ? this._renderCopy(zone) : nothing}
-      ${this._renderEarly(zone)}
-      ${this._renderAway(zone)}
+      ${editable && this._copyOpen ? this._renderCopy(zone) : nothing}
+      ${this._renderSettings(zone)}
     `;
   }
 
@@ -900,66 +903,70 @@ class TadoHijackScheduleCard extends LitElement {
     </div>`;
   }
 
+  /** Room settings: one compact line each for Early Start and the away temperature. */
+  private _renderSettings(zone: Zone): TemplateResult | typeof nothing {
+    const early = this._renderEarly(zone);
+    const away = this._renderAway(zone);
+    if (early === nothing && away === nothing) return nothing;
+    return html`<div class="panel settings">${early}${away}</div>`;
+  }
+
   private _renderEarly(zone: Zone): TemplateResult | typeof nothing {
-    const es = zone.early_start;
-    if (!es) return nothing;
+    if (!zone.early_start) return nothing;
     const saved = this._earlySaved(zone);
     const on = this._earlyOn(zone);
-    const learnt =
-      es.samples > 0
-        ? `learned from ${es.samples} warm-up${es.samples === 1 ? "" : "s"}: about ${es.rate} °C an hour`
-        : `about ${es.rate} °C an hour until Tado has been seen warming this room`;
-    return html`<div class="panel early">
-      <div class="away-row">
-        <span>
-          <span class="panel-head">Early start</span><br />
-          <span class="away-val">${saved === null ? "Not reported by Tado yet" : on ? "On" : "Off"}</span>
-          ${this._changes(zone).early ? html`<span class="dot" title="Unsaved"></span>` : nothing}
-        </span>
-        ${this._isAdmin && saved !== null
-          ? html`<span class="chips" role="radiogroup" aria-label="Early start">
-              <button role="radio" aria-checked=${!on} class="chip ${!on ? "on" : ""}" @click=${() => this._patch(zone.climate, { early: false })}>Off</button>
-              <button role="radio" aria-checked=${on} class="chip ${on ? "on" : ""}" @click=${() => this._patch(zone.climate, { early: true })}>On</button>
-            </span>`
-          : nothing}
-      </div>
-      <div class="hint">
-        Tado starts heating early so the room is warm when a block begins.
-        ${on
-          ? html`<span class="key"><i class="sw est"></i>~ time: estimated start, ${learnt}</span>
-              <span class="key"><i class="sw seen"></i>Time in bold: when Tado was seen starting</span>`
-          : nothing}
-      </div>
+    const set = (v: boolean) => this._patch(zone.climate, { early: v });
+    return html`<div class="setting">
+      <span class="setting-name" title="Tado starts heating early so the room is warm when a block begins">
+        Early start${this._changes(zone).early ? html`<span class="dot" title="Unsaved"></span>` : nothing}
+      </span>
+      ${saved === null
+        ? html`<span class="setting-note">Not reported by Tado yet</span>`
+        : html`<span class="toggle" role="radiogroup" aria-label="Early start">
+            <button role="radio" aria-checked=${!on} class=${!on ? "on" : ""} ?disabled=${!this._isAdmin} @click=${() => set(false)}>Off</button>
+            <button role="radio" aria-checked=${on} class=${on ? "on" : ""} ?disabled=${!this._isAdmin} @click=${() => set(true)}>On</button>
+          </span>`}
     </div>`;
   }
 
   private _renderAway(zone: Zone): TemplateResult | typeof nothing {
     if (!zone.away_entity) return nothing;
-    const live = this._awaySaved(zone);
-    const v = this._away(zone);
     // Until Tado reports a value there is nothing to show or edit, so nothing
     // can be sent over what is configured in Tado.
-    const known = live !== null;
-    const label = !known ? "Not reported by Tado yet" : v === 0 ? "Frost protection" : `${v} °C`;
+    const known = this._awaySaved(zone) !== null;
+    const v = this._away(zone);
     const step = zone.step || 0.5;
     const up = () => this._setAway(zone, !v || v < AWAY_MIN ? AWAY_MIN : Math.min(AWAY_MAX, v + step));
     const down = () => this._setAway(zone, !v || v - step < AWAY_MIN ? 0 : v - step);
-    return html`<div class="panel away">
-      <div class="away-row">
-        <span>
-          <span class="panel-head">Away temperature</span><br />
-          <span class="away-val">${label}</span>
-          ${this._changes(zone).away ? html`<span class="dot" title="Unsaved"></span>` : nothing}
-        </span>
-        ${this._isAdmin && known && v !== null
-          ? html`<span class="chips">
-              <button class="chip ${v === 0 ? "on" : ""}" @click=${() => this._setAway(zone, 0)}>Frost protection</button>
-              <button class="chip" aria-label="Cooler away temperature" ?disabled=${v === 0} @click=${down}>−</button>
-              <button class="chip" aria-label="Warmer away temperature" ?disabled=${v >= AWAY_MAX} @click=${up}>+</button>
-            </span>`
-          : nothing}
-      </div>
-      <div class="hint">What Tado heats to when everyone is out, as set in Tado. Frost protection only heats to stop pipes freezing.</div>
+    const value = v === 0 ? "Frost" : `${v} °C`;
+    return html`<div class="setting">
+      <span class="setting-name"
+        title="What Tado heats to when everyone is out. Frost protection only heats to stop pipes freezing.">
+        Away${this._changes(zone).away ? html`<span class="dot" title="Unsaved"></span>` : nothing}
+      </span>
+      ${!known || v === null
+        ? html`<span class="setting-note">Not reported by Tado yet</span>`
+        : !this._isAdmin
+          ? html`<span class="setting-value">${value}</span>`
+          : html`<span class="stepper">
+              <button aria-label="Cooler away temperature" ?disabled=${v === 0} @click=${down}>−</button>
+              <span class="setting-value" title=${v === 0 ? "Frost protection" : ""}>${value}</span>
+              <button aria-label="Warmer away temperature" ?disabled=${v >= AWAY_MAX} @click=${up}>+</button>
+            </span>`}
+    </div>`;
+  }
+
+  /** Key for the Early Start wedges, shown under the bar on days that have any. */
+  private _renderWarmKey(zone: Zone, day: Block[]): TemplateResult | typeof nothing {
+    const warm = this._warmUps(zone, this._day, day);
+    const es = zone.early_start;
+    if (!warm.length || !es) return nothing;
+    const rate = es.samples
+      ? `${es.rate} °C/h, from ${es.samples} warm-up${es.samples === 1 ? "" : "s"}`
+      : `${es.rate} °C/h until one is seen`;
+    return html`<div class="actual-key">
+      <span class="key" title="Estimated from the room's heat-up rate: ${rate}"><i class="sw est"></i>~ estimated start (${rate})</span>
+      ${warm.some((w) => w.seen) ? html`<span class="key"><i class="sw seen"></i>seen starting</span>` : nothing}
     </div>`;
   }
 
@@ -1218,9 +1225,23 @@ class TadoHijackScheduleCard extends LitElement {
     .k-bar { width: 6px; height: 11px; border-radius: 1px; background: var(--state-climate-heat-color, #ff8100); }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
-    .away-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    .away-val { font-size: 15px; }
-    .away .hint { margin: 2px 0 0; }
+    .under { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .under > .actual-key { margin: 0; }
+    .under > .row { margin: 0 0 0 auto; }
+    /* side by side when there's room, stacked on a phone */
+    .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 2px 28px; padding: 4px 10px; }
+    .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+    .setting-name { font-size: 14px; cursor: help; }
+    .setting-note { font-size: 12px; color: var(--secondary-text-color); }
+    .setting-value { min-width: 52px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
+    .toggle, .stepper { display: inline-flex; align-items: center; border: 1px solid var(--divider-color, rgba(127,127,127,.4)); border-radius: 16px; overflow: hidden; }
+    .toggle button, .stepper button {
+      border: none; background: none; cursor: pointer; font-size: 13px; padding: 4px 12px; color: var(--secondary-text-color);
+    }
+    .toggle button.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .stepper button { font-size: 16px; line-height: 1; padding: 4px 11px; }
+    .toggle button:disabled, .stepper button:disabled { opacity: .4; cursor: default; }
+    .toggle button:focus-visible, .stepper button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
   `;
 }
 
