@@ -6,7 +6,9 @@ import {
   mergeNext,
   moveBoundary,
   normaliseDay,
+  heightFor,
   setTemp,
+  tempFromHeight,
   splitBlock,
   stepTemp,
   type Block,
@@ -61,4 +63,15 @@ test("temperature steps are half a degree on the half-degree grid", () => {
   for (let i = 0; i < 10; i++) v = stepTemp(v, -1);
   assert.equal(v, 10); // no float drift
   assert.equal(setTemp([[0, 1440, 15]], 0, 14.000000000000004)[0][2], 14);
+});
+
+test("dragging a block's top edge maps height to half degrees and back", () => {
+  for (const t of [12, 13, 15.5, 18, 21, 22]) {
+    assert.equal(tempFromHeight(heightFor(t, 12, 22), 12, 22), t);
+  }
+  assert.equal(tempFromHeight(60, 12, 22), 17); // 22 + 5/10*78 = 61 → 16.9 → 17
+  assert.equal(tempFromHeight(100, 12, 22), 22);
+  assert.equal(tempFromHeight(130, 12, 22), 22); // dragged above the card
+  assert.equal(tempFromHeight(19, 12, 22), 12); // just above the off zone
+  assert.equal(tempFromHeight(10, 12, 22), null); // dragged right down: off
 });

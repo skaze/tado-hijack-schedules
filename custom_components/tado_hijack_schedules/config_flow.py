@@ -21,10 +21,12 @@ from .const import (
     CONF_ZONES,
     DEFAULT_CONFIRM_TIMEOUT,
     DEFAULT_DEBOUNCE,
+    DEFAULT_PRESETS,
     DEFAULT_TIMETABLE_MODE,
     DOMAIN,
     HIJACK_DOMAIN,
     TIMETABLE_MODES,
+    preset_keys,
 )
 from .zones import discover_zones
 
@@ -73,6 +75,23 @@ def _schema(hass: HomeAssistant, current: dict[str, Any], advanced: bool) -> vol
         ] = selector.NumberSelector(
             selector.NumberSelectorConfig(min=15, max=900, unit_of_measurement="s")
         )
+        # Card presets: a name and a temperature each (0 = off).
+        for n, (name, temp) in enumerate(DEFAULT_PRESETS, start=1):
+            name_key, temp_key = preset_keys(n)
+            fields[vol.Required(name_key, default=current.get(name_key, name))] = (
+                selector.TextSelector()
+            )
+            fields[vol.Required(temp_key, default=current.get(temp_key, temp))] = (
+                selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0,
+                        max=25,
+                        step=0.5,
+                        unit_of_measurement="°C",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                )
+            )
     return vol.Schema(fields)
 
 

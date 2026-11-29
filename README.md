@@ -7,6 +7,8 @@ Edit Tado heating schedules from Home Assistant, and keep them in step with the 
 - **A dashboard card** showing every room across 24 hours, plus a per-room editor: drag block edges (15-minute snap), tap a block to set a temperature or turn it off, split and merge blocks, copy a day to other days and rooms, review the changes and then save.
 - **Day layouts.** Edit a room as **Mon–Sun** (one schedule), **Mon–Fri · Sat · Sun**, or **Each day**, switched per room in the editor. It only changes how you edit: an edit to "Mon–Fri" writes all five days, and Tado can stay on its seven-day timetable. Switching to a coarser layout makes each group follow the day you have selected (as an unsaved change you can discard). Until you pick one, a room shows the simplest layout its week fits.
 - **Copy a whole schedule** from one room to others (week and layout), as well as a day or group of days.
+- **Temperatures three ways.** Tap a block for its panel: five named presets, a slider and −/+ in half degrees. Or grab the top edge of a block and drag it up or down; drag it right down to turn it off.
+- **Presets** are set in the integration's options (Settings → Devices & services → Tado Hijack Schedules → Configure): five names and temperatures, 0 meaning off. They default to Off, Setback 13°, Eco 16°, Comfort 19° and Warm 21°, and each shows in its colour on the same scale as the blocks. They replace the card's `quick_temps`.
 - **Exact times while you edit.** Each boundary's time sits under the bar, with a dotted line across each block showing its length. Dragging an edge shows the time live above it, in 15-minute steps (arrow keys work too).
 - **Actual overlay** in the room editor: an **Actual** toggle (remembered per browser) traces the room temperature over the schedule and draws a bar wherever the radiator was calling for heat (taller for more heating power). It covers the most recent date for the selected day, today up to now, and the date is shown. It reads Home Assistant's history, using the room's sensor from the card's `sensors` option if set, else the climate entity, so the recorder must keep enough days.
 - **Early Start** per room, switched in the room editor and saved with the rest. When it's on, striped wedges show when the heating should come on before each warmer block. A faint wedge with a `~` time is an estimate from the room's heat-up rate. A solid wedge with the time in bold is when Tado was actually seen starting (on that weekday in the last week). Tado never says when it will start, so the integration watches the room's heating power: heating shortly before a warmer block that the current block doesn't explain counts as Tado's early start. Each one it sees refines that room's heat-up rate, which starts at 1.5 °C an hour.
@@ -37,7 +39,7 @@ zones:                           # optional, defaults to every managed room
   - climate.winnies_room
 sensors:                         # optional, room sensor used for the "now" reading
   climate.living_room: sensor.living_room_temperature
-quick_temps: [16, 18, 19, 20, 21]  # optional
+quick_temps: [16, 18, 19, 20, 21]  # optional, superseded by the integration's presets
 ```
 
 With exactly one room in `zones`, the card is that room's editor, always open (no summary rows), which suits a per-room dashboard section:

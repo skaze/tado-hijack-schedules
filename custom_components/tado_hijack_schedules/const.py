@@ -17,6 +17,33 @@ DEFAULT_TIMETABLE_MODE: Final = "seven_day"
 DEFAULT_DEBOUNCE: Final = 5
 DEFAULT_CONFIRM_TIMEOUT: Final = 90
 
+# Named temperature presets offered in the card. A temperature of 0 means off.
+PRESET_COUNT: Final = 5
+DEFAULT_PRESETS: Final = (
+    ("Off", 0.0),
+    ("Setback", 13.0),
+    ("Eco", 16.0),
+    ("Comfort", 19.0),
+    ("Warm", 21.0),
+)
+
+
+def preset_keys(n: int) -> tuple[str, str]:
+    """Option keys for preset n (1-based): its name and its temperature."""
+    return f"preset_{n}_name", f"preset_{n}_temperature"
+
+
+def presets_from_options(options: dict) -> list[dict]:
+    """The presets the card shows, in order; temperature None means off."""
+    out = []
+    for n, (name, temp) in enumerate(DEFAULT_PRESETS, start=1):
+        name_key, temp_key = preset_keys(n)
+        label = str(options.get(name_key, name)).strip() or name
+        value = float(options.get(temp_key, temp))
+        out.append({"name": label, "temperature": None if value <= 0 else value})
+    return out
+
+
 HELPER_PREFIX: Final = "heating_"
 HELPER_ICON: Final = "mdi:radiator"
 TEMP_KEY: Final = "temperature"

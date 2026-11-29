@@ -28,7 +28,20 @@
           "zones": "Zones",
           "timetable_mode": "Tado timetable",
           "debounce_seconds": "Wait after an edit before sending",
-          "confirm_timeout_seconds": "Wait for Tado to confirm"
+          "confirm_timeout_seconds": "Wait for Tado to confirm",
+          "preset_1_name": "Preset 1 name",
+          "preset_1_temperature": "Preset 1 temperature",
+          "preset_2_name": "Preset 2 name",
+          "preset_2_temperature": "Preset 2 temperature",
+          "preset_3_name": "Preset 3 name",
+          "preset_3_temperature": "Preset 3 temperature",
+          "preset_4_name": "Preset 4 name",
+          "preset_4_temperature": "Preset 4 temperature",
+          "preset_5_name": "Preset 5 name",
+          "preset_5_temperature": "Preset 5 temperature"
+        },
+        "data_description": {
+          "preset_1_temperature": "Presets are the quick temperature buttons in the card. Use 0 for off."
         }
       }
     }

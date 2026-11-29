@@ -429,3 +429,45 @@ async def test_early_start_toggle_and_learning(
     zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
     assert zone["early_start"]["samples"] == 1
     assert hijack.calls == []  # none of this touched the schedule
+
+
+async def test_presets_default_and_from_options(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    hass_ws_client,
+) -> None:
+    client = await hass_ws_client(hass)
+    msg = await _ws(client, type=f"{DOMAIN}/zones")
+    assert msg["result"]["presets"] == [
+        {"name": "Off", "temperature": None},
+        {"name": "Setback", "temperature": 13.0},
+        {"name": "Eco", "temperature": 16.0},
+        {"name": "Comfort", "temperature": 19.0},
+        {"name": "Warm", "temperature": 21.0},
+    ]
+
+    hass.config_entries.async_update_entry(
+        integration,
+        options={
+            **integration.options,
+            "preset_2_name": "Frost guard",
+            "preset_2_temperature": 10.5,
+            "preset_5_name": "  ",
+            "preset_5_temperature": 0,
+        },
+    )
+    await hass.async_block_till_done()
+    msg = await _ws(client, type=f"{DOMAIN}/zones")
+    presets = msg["result"]["presets"]
+    assert presets[1] == {"name": "Frost guard", "temperature": 10.5}
+    assert presets[4] == {"name": "Warm", "temperature": None}  # blank name: default
+
+
+async def test_options_form_offers_presets(
+    hass: HomeAssistant, integration: MockConfigEntry
+) -> None:
+    result = await hass.config_entries.options.async_init(integration.entry_id)
+    keys = {str(k) for k in result["data_schema"].schema}
+    for n in range(1, 6):
+        assert f"preset_{n}_name" in keys
+        assert f"preset_{n}_temperature" in keys

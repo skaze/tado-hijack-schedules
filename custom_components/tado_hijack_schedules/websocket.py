@@ -9,7 +9,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN, SIGNAL_STATUS
+from .const import DOMAIN, SIGNAL_STATUS, presets_from_options
 from .model import (
     DAYS,
     LAYOUTS,
@@ -88,6 +88,13 @@ def zone_payload(hass: HomeAssistant, sync: ZoneSync) -> dict[str, Any]:
     }
 
 
+def _payload(hass: HomeAssistant) -> dict[str, Any]:
+    """Zones plus the temperature presets the card offers."""
+    manager = _manager(hass)
+    options = dict(manager.entry.options) if manager else {}
+    return {"zones": _all_zones(hass), "presets": presets_from_options(options)}
+
+
 def _all_zones(hass: HomeAssistant) -> list[dict[str, Any]]:
     manager = _manager(hass)
     if manager is None:
@@ -101,7 +108,7 @@ def ws_zones(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     """Return every managed zone."""
-    connection.send_result(msg["id"], {"zones": _all_zones(hass)})
+    connection.send_result(msg["id"], _payload(hass))
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
@@ -113,9 +120,7 @@ def ws_subscribe(
 
     @callback
     def _send(_climate: str | None = None) -> None:
-        connection.send_message(
-            websocket_api.event_message(msg["id"], {"zones": _all_zones(hass)})
-        )
+        connection.send_message(websocket_api.event_message(msg["id"], _payload(hass)))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(
         hass, SIGNAL_STATUS, _send

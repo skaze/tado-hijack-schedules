@@ -175,6 +175,26 @@ export function setTemp(day: Block[], i: number, temp: number | null): Block[] {
   return out;
 }
 
+/**
+ * Block height in the room editor (percent of the editor) for a temperature,
+ * on a scale from `min` to `max`. Off blocks are a low fixed stub.
+ */
+export function heightFor(t: number | null, min: number, max: number): number {
+  if (t === null) return 14;
+  return 22 + ((Math.min(max, Math.max(min, t)) - min) / (max - min)) * 78;
+}
+
+/**
+ * The temperature a block's top edge dragged to `pct` (percent of the editor
+ * height) stands for: the inverse of heightFor, snapped to half a degree.
+ * Dragging below the lowest step turns the block off.
+ */
+export function tempFromHeight(pct: number, min: number, max: number): number | null {
+  if (pct < 18) return null;
+  const t = min + ((pct - 22) / 78) * (max - min);
+  return Math.min(max, Math.max(min, Math.round(t * 2) / 2));
+}
+
 /** The −/+ step for temperatures in the card. */
 export const TEMP_STEP = 0.5;
 
