@@ -775,8 +775,13 @@ class TadoHijackScheduleCard extends LitElement {
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
       </div>
-      ${this._renderLayout(zone, layout, editable)}
-      ${this._renderDays(layoutGroups(layout))}
+      <div class="top">
+        <div class="top-main">
+          ${this._renderLayout(zone, layout, editable)}
+          ${this._renderDays(layoutGroups(layout))}
+        </div>
+        ${this._renderSettings(zone)}
+      </div>
       ${mixed
         ? html`<div class="note">${groupLabel(group)} aren't all the same in Tado. Showing
             ${DAY_SHORT[this._day]}; an edit here applies to all of ${groupLabel(group)}.</div>`
@@ -845,7 +850,6 @@ class TadoHijackScheduleCard extends LitElement {
         ? this._renderBlockPanel(zone, day, this._selected)
         : nothing}
       ${editable && this._copyOpen ? this._renderCopy(zone) : nothing}
-      ${this._renderSettings(zone)}
     `;
   }
 
@@ -908,7 +912,7 @@ class TadoHijackScheduleCard extends LitElement {
     const early = this._renderEarly(zone);
     const away = this._renderAway(zone);
     if (early === nothing && away === nothing) return nothing;
-    return html`<div class="panel settings">${early}${away}</div>`;
+    return html`<div class="settings">${early}${away}</div>`;
   }
 
   private _renderEarly(zone: Zone): TemplateResult | typeof nothing {
@@ -1229,8 +1233,13 @@ class TadoHijackScheduleCard extends LitElement {
     .under > .actual-key { margin: 0; }
     .under > .row { margin: 0 0 0 auto; }
     /* side by side when there's room, stacked on a phone */
-    .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 2px 28px; padding: 4px 10px; }
-    .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+    /* Day controls on the left, room settings in the top right; wraps under on a phone */
+    .top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 24px; }
+    .top-main { flex: 1 1 300px; min-width: 0; }
+    .settings { flex: 0 0 auto; display: grid; grid-template-columns: auto auto; align-items: center; gap: 6px 12px; margin: 6px 0; }
+    .setting { display: contents; }
+    .settings .toggle, .settings .stepper, .settings .setting-note, .settings .setting-value { justify-self: end; }
+    @media (max-width: 520px) { .settings { flex-basis: 100%; grid-template-columns: 1fr auto; } }
     .setting-name { font-size: 14px; cursor: help; }
     .setting-note { font-size: 12px; color: var(--secondary-text-color); }
     .setting-value { min-width: 52px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
