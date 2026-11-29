@@ -14,6 +14,8 @@ _PLAN_UID = re.compile(r"_zone_(\d+)_zone_plan$")
 _CLIMATE_UID = re.compile(r"_climate_heating_(\d+)$")
 _FETCH_UID = re.compile(r"_refresh_zone_plan_(\d+)$")
 _AWAY_UID = re.compile(r"_away_temperature_(\d+)$")
+_EARLY_UID = re.compile(r"_early_(\d+)$")
+_POWER_UID = re.compile(r"_pwr_(\d+)$")
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,8 @@ class Zone:
     fetch_button: str | None
     helper_id: str
     away: str | None = None  # number.<room>_away_temperature
+    early_start: str | None = None  # switch.<room>_early_start
+    heating_power: str | None = None  # sensor.<room>_heating (%)
 
     @property
     def helper_entity_hint(self) -> str:
@@ -56,6 +60,10 @@ def discover_zones(hass: HomeAssistant) -> dict[str, Zone]:
             slot["fetch"] = entry
         elif entry.domain == "number" and _AWAY_UID.search(uid):
             slot["away"] = entry
+        elif entry.domain == "switch" and _EARLY_UID.search(uid):
+            slot["early"] = entry
+        elif entry.domain == "sensor" and _POWER_UID.search(uid):
+            slot["power"] = entry
 
     zones: dict[str, Zone] = {}
     for slot in by_device.values():
@@ -66,6 +74,7 @@ def discover_zones(hass: HomeAssistant) -> dict[str, Zone]:
         assert match
         object_id = climate.entity_id.split(".", 1)[1]
         fetch, away = slot.get("fetch"), slot.get("away")
+        early, power = slot.get("early"), slot.get("power")
         zones[climate.entity_id] = Zone(
             zone_id=match.group(1),
             climate=climate.entity_id,
@@ -73,5 +82,7 @@ def discover_zones(hass: HomeAssistant) -> dict[str, Zone]:
             fetch_button=fetch.entity_id if fetch else None,
             helper_id=f"{HELPER_PREFIX}{object_id}",
             away=away.entity_id if away else None,
+            early_start=early.entity_id if early else None,
+            heating_power=power.entity_id if power else None,
         )
     return dict(sorted(zones.items()))

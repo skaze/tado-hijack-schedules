@@ -45,6 +45,9 @@ def zone_payload(hass: HomeAssistant, sync: ZoneSync) -> dict[str, Any]:
     except ValueError:
         away = None  # unavailable / unknown
     shown = helper or tado
+    early_state = (
+        hass.states.get(sync.zone.early_start) if sync.zone.early_start else None
+    )
     return {
         "climate": sync.zone.climate,
         "name": sync.friendly_name,
@@ -69,6 +72,18 @@ def zone_payload(hass: HomeAssistant, sync: ZoneSync) -> dict[str, Any]:
         "layout_saved": sync.layout is not None,
         "away_entity": sync.zone.away,
         "away_temperature": away,
+        # Early Start: Tado's switch, plus what the integration has learned.
+        "early_start": None
+        if not sync.zone.early_start
+        else {
+            "entity": sync.zone.early_start,
+            "on": early_state.state == "on"
+            if early_state and early_state.state in ("on", "off")
+            else None,
+            "rate": sync.early.rate,
+            "samples": sync.early.samples,
+            "observed": sync.early.observed,
+        },
     }
 
 
@@ -123,6 +138,7 @@ _BLOCK = vol.All(
         vol.Optional("away_temperature"): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=30)
         ),
+        vol.Optional("early_start"): bool,
     }
 )
 @websocket_api.require_admin
@@ -148,6 +164,8 @@ async def ws_save(
             manager.async_set_layout(climate, msg["layout"])
         if "away_temperature" in msg:
             await manager.async_set_away(climate, msg["away_temperature"])
+        if "early_start" in msg:
+            await manager.async_set_early_start(climate, msg["early_start"])
         if week is not None:
             await manager.async_save_week(climate, week)
     except ScheduleError as err:

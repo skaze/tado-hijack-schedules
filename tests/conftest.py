@@ -36,6 +36,8 @@ CALENDAR = "calendar.tado_home_14_zone_plan"
 FETCH = "button.winnies_room_fetch_weekly_plan"
 HELPER = "schedule.heating_winnies_room"
 AWAY = "number.winnies_room_away_temperature"
+EARLY = "switch.winnies_room_early_start"
+POWER = "sensor.winnies_room_heating"
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +58,7 @@ class FakeHijack:
         self.fetches = 0
         self.accept_writes = True
         self.away_calls: list[float] = []
+        self.switch_calls: list[tuple[str, str]] = []
 
     def publish(self) -> None:
         """Write the calendar state as Hijack would."""
@@ -108,6 +111,13 @@ class FakeHijack:
             assert old is not None
             self.hass.states.async_set(entity_id, str(value), old.attributes)
 
+    async def switch(self, call: ServiceCall) -> None:
+        for entity_id in call.data["entity_id"]:
+            self.switch_calls.append((entity_id, call.service))
+            self.hass.states.async_set(
+                entity_id, "on" if call.service == "turn_on" else "off"
+            )
+
     async def press(self, call: ServiceCall) -> None:
         self.fetches += 1
         self.publish()
@@ -158,6 +168,24 @@ async def hijack(hass: HomeAssistant) -> FakeHijack:
         device_id=device.id,
         config_entry=entry,
     )
+    ent.async_get_or_create(
+        "switch",
+        "tado_hijack",
+        f"{HIJACK_ENTRY}_early_14",
+        suggested_object_id="winnies_room_early_start",
+        device_id=device.id,
+        config_entry=entry,
+    )
+    ent.async_get_or_create(
+        "sensor",
+        "tado_hijack",
+        f"{HIJACK_ENTRY}_pwr_14",
+        suggested_object_id="winnies_room_heating",
+        device_id=device.id,
+        config_entry=entry,
+    )
+    hass.states.async_set(EARLY, "off")
+    hass.states.async_set(POWER, "0.0", {"unit_of_measurement": "%"})
     hass.states.async_set(
         AWAY, "12.0", {"min": 0, "max": 25, "step": 0.1, "unit_of_measurement": "°C"}
     )
@@ -168,6 +196,10 @@ async def hijack(hass: HomeAssistant) -> FakeHijack:
     fake.publish()
     hass.services.async_register("tado_hijack", "set_schedule", fake.set_schedule)
     hass.services.async_register("button", "press", fake.press)
+    for service in ("turn_on", "turn_off"):
+        hass.services.async_register(
+            "switch", service, fake.switch, schema=cv.make_entity_service_schema({})
+        )
     hass.services.async_register(
         "number",
         "set_value",

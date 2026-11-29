@@ -45,6 +45,7 @@ from .const import (
     STATUS_WAITING,
     TEMP_KEY,
 )
+from .early import EarlyStartLog
 from .helper_store import HelperStore
 from .model import (
     ScheduleError,
@@ -90,6 +91,8 @@ class ZoneSync:
         self.last_pull: datetime | None = None
         # Card editing layout (a model.LAYOUTS value); None = follow the week.
         self.layout: str | None = None
+        # What Tado's Early Start has been seen doing in this zone.
+        self.early = EarlyStartLog()
 
         self._lock = asyncio.Lock()
         self._push_target: Week | None = None

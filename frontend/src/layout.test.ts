@@ -5,6 +5,7 @@ import {
   DAYS,
   applyLayout,
   bestLayout,
+  estimateWarmUps,
   fmtDuration,
   groupLabel,
   groupOf,
@@ -80,4 +81,18 @@ test("fmtDuration", () => {
   assert.equal(fmtDuration(120), "2 h");
   assert.equal(fmtDuration(645), "10 h 45");
   assert.equal(fmtDuration(1440), "24 h");
+});
+
+test("estimateWarmUps", () => {
+  // 1.5 °C/h: 16 -> 18 is 80 min; 15 -> 16 at 18:30 is 40 min.
+  assert.deepEqual(estimateWarmUps(work, 1.5, 14), [
+    { block: 420, target: 18, from: 340, seen: false },
+    { block: 1110, target: 16, from: 1070, seen: false },
+  ]);
+  // Steps down and tiny rises get nothing; leads cap at 3 h.
+  assert.deepEqual(estimateWarmUps([[0, 600, 20], [600, 1440, 16]], 1.5, 14), []);
+  assert.deepEqual(estimateWarmUps([[0, 600, 18], [600, 1440, 18.1]], 1.5, 14), []);
+  assert.equal(estimateWarmUps([[0, 600, null], [600, 1440, 21]], 1, 10)[0].from, 420);
+  // After an off block the room is assumed to be at offBase.
+  assert.equal(estimateWarmUps([[0, 600, null], [600, 1440, 18]], 2, 16)[0].from, 540);
 });

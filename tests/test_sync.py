@@ -23,7 +23,7 @@ from custom_components.tado_hijack_schedules.model import (
     week_to_json,
 )
 
-from .conftest import AWAY, CALENDAR, CLIMATE, HELPER, FakeHijack
+from .conftest import AWAY, CALENDAR, CLIMATE, EARLY, HELPER, POWER, FakeHijack
 from .test_model import WINNIE_PLAN
 
 STATUS = "sensor.winnies_room_schedule_sync"
@@ -371,3 +371,60 @@ async def test_save_week_layout_and_away_together(
     assert hijack.away_calls == [10.0]
     zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
     assert zone["layout"] == "one_day"
+
+
+async def test_early_start_toggle_and_learning(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    hijack: FakeHijack,
+    hass_ws_client,
+    freezer,
+) -> None:
+    client = await hass_ws_client(hass)
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    assert zone["early_start"]["entity"] == EARLY
+    assert zone["early_start"]["on"] is False
+    assert zone["early_start"]["samples"] == 0
+
+    # Heating while Early Start is off teaches nothing.
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to("2026-11-30 06:30:00+00:00")  # a Monday
+    hass.states.async_set(
+        CLIMATE, "auto", {"current_temperature": 17.0, "hvac_action": "heating"}
+    )
+    hass.states.async_set(POWER, "40.0")
+    await hass.async_block_till_done()
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    assert zone["early_start"]["observed"] == []
+
+    msg = await _ws(client, type=f"{DOMAIN}/save", climate=CLIMATE, early_start=True)
+    assert msg["success"], msg
+    assert hijack.switch_calls == [(EARLY, "turn_on")]
+
+    # 06:35, room 17 °C (above the 16 °C block), radiator heating: Tado is
+    # warming up for the 18 °C block at 07:00, 25 minutes early.
+    freezer.move_to("2026-11-30 06:35:00+00:00")
+    hass.states.async_set(POWER, "55.0")
+    await hass.async_block_till_done()
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    early = zone["early_start"]
+    assert early["on"] is True
+    assert early["observed"] == [
+        {"date": "2026-11-30", "block": 420, "start": 395, "target": 18.0}
+    ]
+    assert (early["rate"], early["samples"]) == (2.4, 1)  # 1 °C in 25 min
+
+    # More heating for the same block isn't a second observation.
+    freezer.move_to("2026-11-30 06:40:00+00:00")
+    hass.states.async_set(POWER, "70.0")
+    await hass.async_block_till_done()
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    assert len(zone["early_start"]["observed"]) == 1
+
+    # What was learned survives a restart.
+    assert await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+    # Same connection: a new login would fail against the frozen clock.
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    assert zone["early_start"]["samples"] == 1
+    assert hijack.calls == []  # none of this touched the schedule

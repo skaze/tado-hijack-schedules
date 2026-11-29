@@ -11,6 +11,7 @@ import {
   changedDays,
   cloneWeek,
   daysEqual,
+  estimateWarmUps,
   fmt,
   fmtDuration,
   groupLabel,
@@ -27,6 +28,7 @@ import {
   type Block,
   type DayName,
   type Layout,
+  type WarmUp,
   type Week,
 } from "./week.ts";
 
@@ -50,6 +52,15 @@ interface Zone {
   layout_saved: boolean;
   away_entity: string | null;
   away_temperature: number | null;
+  early_start: EarlyStart | null;
+}
+
+interface EarlyStart {
+  entity: string;
+  on: boolean | null;
+  rate: number; // learned heat-up rate, °C per hour
+  samples: number;
+  observed: { date: string; block: number; start: number; target: number }[];
 }
 
 /** Unsaved edits for one room; a missing field is unchanged. */
@@ -57,12 +68,14 @@ interface Draft {
   week?: Week;
   layout?: Layout;
   away?: number; // 0 = frost protection
+  early?: boolean;
 }
 
 interface Changes {
   days: DayName[];
   layout: boolean;
   away: boolean;
+  early: boolean;
 }
 
 /** Tado's lowest away temperature; below it the only option is frost protection (0). */
@@ -252,6 +265,40 @@ class TadoHijackScheduleCard extends LitElement {
     return st.state !== "" && Number.isFinite(v) ? v : null;
   }
 
+  /** Tado's Early Start setting now (live switch first); null if not reported. */
+  private _earlySaved(zone: Zone): boolean | null {
+    const es = zone.early_start;
+    if (!es) return null;
+    const st = this.hass?.states[es.entity];
+    if (st) return st.state === "on" ? true : st.state === "off" ? false : null;
+    return es.on;
+  }
+
+  private _earlyOn(zone: Zone): boolean {
+    return this._drafts[zone.climate]?.early ?? this._earlySaved(zone) ?? false;
+  }
+
+  /**
+   * Warm-ups to draw for a day when Early Start is on: estimates from the
+   * learned rate, replaced by what Tado was really seen doing on that weekday
+   * in the last week when the block still matches.
+   */
+  private _warmUps(zone: Zone, dayName: DayName, day: Block[]): WarmUp[] {
+    const es = zone.early_start;
+    if (!es || !this._earlyOn(zone)) return [];
+    const room = this._currentTemp(zone);
+    const est = estimateWarmUps(day, es.rate, room ?? Math.max(...day.map((b) => b[2] ?? 0)) - 3);
+    const weekday = (iso: string) => {
+      const [y, m, d] = iso.split("-").map(Number);
+      return DAYS[(new Date(y, m - 1, d).getDay() + 6) % 7];
+    };
+    const recent = [...es.observed].sort((a, b) => b.date.localeCompare(a.date));
+    return est.map((w) => {
+      const o = recent.find((x) => weekday(x.date) === dayName && x.block === w.block && x.target === w.target);
+      return o ? { ...w, from: o.start, seen: true } : w;
+    });
+  }
+
   private _away(zone: Zone): number | null {
     return this._drafts[zone.climate]?.away ?? this._awaySaved(zone);
   }
@@ -262,12 +309,13 @@ class TadoHijackScheduleCard extends LitElement {
       days: d?.week ? changedDays(zone.week, d.week) : [],
       layout: d?.layout !== undefined && d.layout !== zone.layout,
       away: d?.away !== undefined && d.away !== this._awaySaved(zone),
+      early: d?.early !== undefined && d.early !== this._earlySaved(zone),
     };
   }
 
   private _dirty(zone: Zone): boolean {
     const c = this._changes(zone);
-    return c.days.length > 0 || c.layout || c.away;
+    return c.days.length > 0 || c.layout || c.away || c.early;
   }
 
   private _patch(climate: string, patch: Draft): void {
@@ -326,6 +374,7 @@ class TadoHijackScheduleCard extends LitElement {
         const msg: Record<string, unknown> = { type: `${DOMAIN}/save`, climate: zone.climate };
         if (changes.layout) msg.layout = draft.layout;
         if (changes.away) msg.away_temperature = draft.away;
+        if (changes.early) msg.early_start = draft.early;
         if (changes.days.length && draft.week) {
           const clean = {} as Week;
           for (const d of DAYS) clean[d] = normaliseDay(draft.week[d]);
@@ -572,6 +621,13 @@ class TadoHijackScheduleCard extends LitElement {
                     </div>`,
                   )
                 : html`<div class="seg missing">${zone.message ?? "No schedule"}</div>`}
+              ${week
+                ? this._warmUps(zone, this._day, week[this._day]).map(
+                    (w) => html`<div class="warm ${w.seen ? "seen" : "est"}"
+                      style="left:${(w.from / DAY_MINUTES) * 100}%;width:${((w.block - w.from) / DAY_MINUTES) * 100}%;--warm:${tempColour(w.target)}"
+                      title="${w.seen ? "Heating came on" : "Heating expected from"} ${fmt(w.from)} for ${w.target}° at ${fmt(w.block)}"></div>`,
+                  )
+                : nothing}
               ${this._nowLine()}
             </div>
             <span class="cur ${zone.status === "in_sync" ? "" : "warn"}" title=${zone.message ?? ""}>
@@ -655,6 +711,12 @@ class TadoHijackScheduleCard extends LitElement {
               ></div>`,
             )
           : nothing}
+        ${this._warmUps(zone, this._day, day).map(
+          (w) => html`<div class="warm ${w.seen ? "seen" : "est"}"
+            style="left:${(w.from / DAY_MINUTES) * 100}%;width:${((w.block - w.from) / DAY_MINUTES) * 100}%;height:${height(w.target)}%;--warm:${tempColour(w.target)}">
+            <span class="warm-at">${w.seen ? "" : "~"}${fmt(w.from)}</span>
+          </div>`,
+        )}
         ${temp !== null && temp >= min && temp <= max
           ? html`<div class="curline" style="bottom:${height(temp)}%" title="Now ${temp}°"></div>`
           : nothing}
@@ -666,6 +728,7 @@ class TadoHijackScheduleCard extends LitElement {
         ? this._renderBlockPanel(zone, day, this._selected)
         : nothing}
       ${editable ? this._renderCopy(zone) : nothing}
+      ${this._renderEarly(zone)}
       ${this._renderAway(zone)}
     `;
   }
@@ -685,6 +748,39 @@ class TadoHijackScheduleCard extends LitElement {
           ${LAYOUT_LABEL[l]}
         </button>`,
       )}
+    </div>`;
+  }
+
+  private _renderEarly(zone: Zone): TemplateResult | typeof nothing {
+    const es = zone.early_start;
+    if (!es) return nothing;
+    const saved = this._earlySaved(zone);
+    const on = this._earlyOn(zone);
+    const learnt =
+      es.samples > 0
+        ? `learned from ${es.samples} warm-up${es.samples === 1 ? "" : "s"}: about ${es.rate} °C an hour`
+        : `about ${es.rate} °C an hour until Tado has been seen warming this room`;
+    return html`<div class="panel early">
+      <div class="away-row">
+        <span>
+          <span class="panel-head">Early start</span><br />
+          <span class="away-val">${saved === null ? "Not reported by Tado yet" : on ? "On" : "Off"}</span>
+          ${this._changes(zone).early ? html`<span class="dot" title="Unsaved"></span>` : nothing}
+        </span>
+        ${this._isAdmin && saved !== null
+          ? html`<span class="chips" role="radiogroup" aria-label="Early start">
+              <button role="radio" aria-checked=${!on} class="chip ${!on ? "on" : ""}" @click=${() => this._patch(zone.climate, { early: false })}>Off</button>
+              <button role="radio" aria-checked=${on} class="chip ${on ? "on" : ""}" @click=${() => this._patch(zone.climate, { early: true })}>On</button>
+            </span>`
+          : nothing}
+      </div>
+      <div class="hint">
+        Tado starts heating early so the room is warm when a block begins.
+        ${on
+          ? html`<span class="key"><i class="sw est"></i>~ time: estimated start, ${learnt}</span>
+              <span class="key"><i class="sw seen"></i>Time in bold: when Tado was seen starting</span>`
+          : nothing}
+      </div>
     </div>`;
   }
 
@@ -808,13 +904,14 @@ class TadoHijackScheduleCard extends LitElement {
       const v = this._away(zone);
       parts.push(`away ${v === 0 ? "frost protection" : `${v} °C`}`);
     }
+    if (c.early) parts.push(`early start ${this._earlyOn(zone) ? "on" : "off"}`);
     return parts.join("; ");
   }
 
   private _renderFooter(): TemplateResult | typeof nothing {
     const dirty = this._zones
       .map((z) => ({ z, c: this._changes(z) }))
-      .filter(({ c }) => c.days.length || c.layout || c.away);
+      .filter(({ c }) => c.days.length || c.layout || c.away || c.early);
     if (!dirty.length && !this._error) return nothing;
     return html`
       ${dirty.length
@@ -938,6 +1035,24 @@ class TadoHijackScheduleCard extends LitElement {
     .dim span { position: relative; z-index: 1; padding: 0 4px; background: var(--card-background-color, #fff); color: var(--primary-text-color); font-size: 11px; }
     .dim.sel { color: var(--primary-color); }
     .dim.sel span { color: var(--primary-color); font-weight: 600; }
+    /* Early Start warm-up wedges: stripes in the coming block's colour */
+    .warm {
+      position: absolute; bottom: 0; z-index: 1; pointer-events: none; box-sizing: border-box;
+      background: repeating-linear-gradient(135deg, var(--warm) 0 3px, transparent 3px 7px);
+    }
+    .bar .warm { top: 0; }
+    .warm.est { opacity: .6; border-left: 1.5px dashed var(--warm); }
+    .warm.seen { opacity: 1; border-left: 2px solid var(--primary-text-color); }
+    .warm-at {
+      position: absolute; bottom: 100%; left: 0; transform: translateX(-50%); margin-bottom: 2px;
+      font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--primary-text-color);
+    }
+    .warm.est .warm-at { font-style: italic; color: var(--secondary-text-color); }
+    .warm.seen .warm-at { font-weight: 600; }
+    .key { display: inline-flex; align-items: center; gap: 6px; margin: 4px 12px 0 0; }
+    .sw { width: 18px; height: 10px; border-radius: 2px; --warm: #ef8a6a; background: repeating-linear-gradient(135deg, var(--warm) 0 3px, transparent 3px 7px); }
+    .sw.est { opacity: .6; border-left: 1.5px dashed var(--warm); }
+    .sw.seen { border-left: 2px solid var(--primary-text-color); }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
     .away-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

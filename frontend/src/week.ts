@@ -181,6 +181,42 @@ export function fmt(minutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
+// ----- Early Start ---------------------------------------------------------------
+// Tado heats ahead of a block so the room is warm when it starts, but never says
+// when it will begin. Estimate it from the room's heat-up rate (°C per hour),
+// which the integration learns from what Tado is seen doing.
+
+export const EARLY_MAX_LEAD = 180;
+const EARLY_MIN_LEAD = 5;
+
+export interface WarmUp {
+  block: number; // minute the warmer block starts
+  target: number;
+  from: number; // minute heating is expected to (or did) start
+  seen: boolean; // true when Tado was seen starting at `from`
+}
+
+/**
+ * Estimated warm-ups for a day: each block warmer than the one before gets a
+ * lead of (rise / rate) hours, rounded to 5 minutes and capped at 3 hours.
+ * `offBase` is the room temperature assumed after an off block.
+ */
+export function estimateWarmUps(day: Block[], rate: number, offBase: number): WarmUp[] {
+  const out: WarmUp[] = [];
+  for (let i = 1; i < day.length; i++) {
+    const [start, , target] = day[i];
+    const prev = day[i - 1][2];
+    if (target === null || (prev !== null && target <= prev)) continue;
+    const rise = target - (prev ?? Math.min(offBase, target));
+    if (rise <= 0 || rate <= 0) continue;
+    const raw = (rise / rate) * 60;
+    if (raw < EARLY_MIN_LEAD) continue; // judge before rounding up to 5 min
+    const lead = Math.min(EARLY_MAX_LEAD, Math.round(raw / 5) * 5);
+    out.push({ block: start, target, from: Math.max(0, start - lead), seen: false });
+  }
+  return out;
+}
+
 /** A block length for people: "45 min", "2 h", "10 h 45". */
 export function fmtDuration(minutes: number): string {
   const h = Math.floor(minutes / 60);

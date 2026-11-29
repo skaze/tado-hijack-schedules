@@ -11,12 +11,20 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    ServiceCall,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CONFIRM_TIMEOUT,
@@ -33,8 +41,10 @@ from .const import (
     STORAGE_VERSION,
     TEMP_KEY,
 )
+from .early import EarlyStartLog, detect_early_start
 from .helper_store import HelperStore, HelperStoreError
 from .model import (
+    DAYS,
     LAYOUTS,
     ScheduleError,
     Week,
@@ -72,6 +82,8 @@ class ScheduleManager:
         self.syncs: dict[str, ZoneSync] = {}
         self._by_helper: dict[str, ZoneSync] = {}
         self._unsub_helpers = None
+        self._unsub_early = None
+        self._early_by_entity: dict[str, ZoneSync] = {}
         self._data: dict[str, Any] = {}
 
     async def async_setup(self) -> None:
@@ -109,11 +121,86 @@ class ScheduleManager:
             )
             if stored.get("layout") in LAYOUTS:
                 sync.layout = stored["layout"]
+            sync.early = EarlyStartLog.from_json(stored.get("early"))
             self.syncs[climate] = sync
             self._by_helper[zone.helper_id] = sync
         self._unsub_helpers = self.helpers.listen(self._helper_changed)
+        self._watch_early_start()
         for sync in self.syncs.values():
             await sync.async_start()
+
+    # ----- Early Start ----------------------------------------------------------
+
+    def _watch_early_start(self) -> None:
+        """Watch the heating of zones that have Early Start, to see when Tado starts."""
+        for sync in self.syncs.values():
+            zone = sync.zone
+            if not zone.early_start:
+                continue
+            for entity_id in (zone.climate, zone.heating_power):
+                if entity_id:
+                    self._early_by_entity[entity_id] = sync
+        if self._early_by_entity:
+            self._unsub_early = async_track_state_change_event(
+                self.hass, list(self._early_by_entity), self._heating_changed
+            )
+
+    @callback
+    def _heating_changed(self, event: Event[EventStateChangedData]) -> None:
+        sync = self._early_by_entity.get(event.data["entity_id"])
+        if sync is not None:
+            self.async_check_early_start(sync)
+
+    @callback
+    def async_check_early_start(self, sync: ZoneSync) -> None:
+        """Record Tado's early start for the coming block, if it has just begun."""
+        zone = sync.zone
+        switch = self.hass.states.get(zone.early_start) if zone.early_start else None
+        if switch is None or switch.state != "on":
+            return
+        week, _ = sync.tado_state()
+        if week is None:
+            return
+        climate = self.hass.states.get(zone.climate)
+        attrs = climate.attributes if climate else {}
+        power = self.hass.states.get(zone.heating_power) if zone.heating_power else None
+        try:
+            powered = power is not None and float(power.state) > 0
+        except ValueError:
+            powered = False
+        heating = powered or attrs.get("hvac_action") == "heating"
+        room = attrs.get("current_temperature")
+        now = dt_util.now()
+        minute = now.hour * 60 + now.minute
+        day = week[DAYS[now.weekday()]]
+        step = detect_early_start(
+            day, minute, heating=heating, room=float(room) if room is not None else None
+        )
+        if step is None or sync.early.seen(now.date(), step.start):
+            return
+        sync.early.record(now.date(), step, minute, room)
+        _LOGGER.info(
+            "%s: Early Start began %d min before the %s block (rate now %.2f °C/h)",
+            zone.climate,
+            step.start - minute,
+            f"{step.start // 60:02d}:{step.start % 60:02d}",
+            sync.early.rate,
+        )
+        self._schedule_save()
+        sync.notify_changed()
+
+    async def async_set_early_start(self, climate: str, on: bool) -> None:
+        """Turn Tado's Early Start on or off for the zone through Hijack."""
+        sync = self._sync_for(climate)
+        if not sync.zone.early_start:
+            raise ScheduleError(f"{sync.friendly_name} has no Early Start setting")
+        await self.hass.services.async_call(
+            "switch",
+            "turn_on" if on else "turn_off",
+            {ATTR_ENTITY_ID: sync.zone.early_start},
+            blocking=True,
+        )
+        sync.notify_changed()
 
     async def _helper_changed(
         self, change_type: str, item_id: str, _item: dict
@@ -137,12 +224,16 @@ class ScheduleManager:
                 zone["layout"] = sync.layout
             else:
                 zone.pop("layout", None)
+            if sync.early.samples or sync.early.observed:
+                zone["early"] = sync.early.to_json()
         return self._data
 
     async def async_unload(self) -> None:
         """Stop every zone."""
         if self._unsub_helpers:
             self._unsub_helpers()
+        if self._unsub_early:
+            self._unsub_early()
         for sync in self.syncs.values():
             await sync.async_stop()
         await self.store.async_save(self._snapshot())
