@@ -55,7 +55,7 @@ interface Zone {
 interface Draft {
   week?: Week;
   layout?: Layout;
-  away?: number; // 0 = off
+  away?: number; // 0 = frost protection
 }
 
 interface Changes {
@@ -64,7 +64,7 @@ interface Changes {
   away: boolean;
 }
 
-/** Tado's lowest away temperature; below it the only option is off (0). */
+/** Tado's lowest away temperature; below it the only option is frost protection (0). */
 const AWAY_MIN = 5;
 const AWAY_MAX = 25;
 
@@ -215,11 +215,17 @@ class TadoHijackScheduleCard extends LitElement {
     return this._drafts[zone.climate]?.layout ?? zone.layout ?? "seven_day";
   }
 
-  /** Away temperature as Tado has it now (live entity state first). */
+  /**
+   * Away temperature as Tado has it now, from the live Hijack entity. 0 means
+   * not set, which Tado treats as frost protection. null means Tado hasn't
+   * reported it (entity unavailable): shown as such and never overwritten.
+   */
   private _awaySaved(zone: Zone): number | null {
-    const st = zone.away_entity ? this.hass?.states[zone.away_entity] : undefined;
-    const v = st ? Number(st.state) : NaN;
-    return Number.isFinite(v) ? v : zone.away_temperature;
+    if (!zone.away_entity) return null;
+    const st = this.hass?.states[zone.away_entity];
+    if (!st) return zone.away_temperature;
+    const v = Number(st.state);
+    return st.state !== "" && Number.isFinite(v) ? v : null;
   }
 
   private _away(zone: Zone): number | null {
@@ -577,8 +583,12 @@ class TadoHijackScheduleCard extends LitElement {
 
   private _renderAway(zone: Zone): TemplateResult | typeof nothing {
     if (!zone.away_entity) return nothing;
+    const live = this._awaySaved(zone);
     const v = this._away(zone);
-    const label = v === null ? "unknown" : v === 0 ? "Off" : `${v} °C`;
+    // Until Tado reports a value there is nothing to show or edit, so nothing
+    // can be sent over what is configured in Tado.
+    const known = live !== null;
+    const label = !known ? "Not reported by Tado yet" : v === 0 ? "Frost protection" : `${v} °C`;
     const step = zone.step || 0.5;
     const up = () => this._setAway(zone, !v || v < AWAY_MIN ? AWAY_MIN : Math.min(AWAY_MAX, v + step));
     const down = () => this._setAway(zone, !v || v - step < AWAY_MIN ? 0 : v - step);
@@ -589,15 +599,15 @@ class TadoHijackScheduleCard extends LitElement {
           <span class="away-val">${label}</span>
           ${this._changes(zone).away ? html`<span class="dot" title="Unsaved"></span>` : nothing}
         </span>
-        ${this._isAdmin && v !== null
+        ${this._isAdmin && known && v !== null
           ? html`<span class="chips">
-              <button class="chip ${v === 0 ? "on" : ""}" @click=${() => this._setAway(zone, 0)}>Off</button>
+              <button class="chip ${v === 0 ? "on" : ""}" @click=${() => this._setAway(zone, 0)}>Frost protection</button>
               <button class="chip" aria-label="Cooler away temperature" ?disabled=${v === 0} @click=${down}>−</button>
               <button class="chip" aria-label="Warmer away temperature" ?disabled=${v >= AWAY_MAX} @click=${up}>+</button>
             </span>`
           : nothing}
       </div>
-      <div class="hint">Used when everyone is out (Tado geofencing). Off means frost protection only.</div>
+      <div class="hint">What Tado heats to when everyone is out, as set in Tado. Frost protection only heats to stop pipes freezing.</div>
     </div>`;
   }
 
@@ -689,7 +699,7 @@ class TadoHijackScheduleCard extends LitElement {
     }
     if (c.away) {
       const v = this._away(zone);
-      parts.push(`away ${v === 0 ? "off" : `${v} °C`}`);
+      parts.push(`away ${v === 0 ? "frost protection" : `${v} °C`}`);
     }
     return parts.join("; ");
   }
