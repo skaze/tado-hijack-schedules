@@ -85,7 +85,7 @@ class ScheduleSyncSensor(SensorEntity):
 
 
 def _unlink_devices(hass: HomeAssistant, entry: ScheduleConfigEntry) -> None:
-    """Detach this entry from any device (0.1.0 created duplicate zone devices)."""
+    """Remove devices 0.1.0 created for this entry; it now creates none."""
     registry = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
-        registry.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
+        registry.async_remove_device(device.id)
