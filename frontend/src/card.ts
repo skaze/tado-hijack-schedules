@@ -4,22 +4,33 @@ import {
   DAYS,
   DAY_MINUTES,
   DAY_SHORT,
+  LAYOUTS,
+  LAYOUT_LABEL,
+  applyLayout,
+  bestLayout,
   changedDays,
   cloneWeek,
+  daysEqual,
   fmt,
+  groupLabel,
+  groupOf,
+  layoutFits,
+  layoutGroups,
   mergeNext,
   moveBoundary,
   normaliseDay,
+  setDays,
   setTemp,
   splitBlock,
   tempColour,
   type Block,
   type DayName,
+  type Layout,
   type Week,
 } from "./week.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 interface Zone {
   climate: string;
@@ -34,7 +45,28 @@ interface Zone {
   min_temp: number;
   max_temp: number;
   step: number;
+  layout: Layout;
+  layout_saved: boolean;
+  away_entity: string | null;
+  away_temperature: number | null;
 }
+
+/** Unsaved edits for one room; a missing field is unchanged. */
+interface Draft {
+  week?: Week;
+  layout?: Layout;
+  away?: number; // 0 = off
+}
+
+interface Changes {
+  days: DayName[];
+  layout: boolean;
+  away: boolean;
+}
+
+/** Tado's lowest away temperature; below it the only option is off (0). */
+const AWAY_MIN = 5;
+const AWAY_MAX = 25;
 
 interface CardConfig {
   type: string;
@@ -92,6 +124,7 @@ class TadoHijackScheduleCard extends LitElement {
     _copyOpen: { state: true },
     _copyDays: { state: true },
     _copyRooms: { state: true },
+    _copyScope: { state: true },
     _saving: { state: true },
     _error: { state: true },
     _now: { state: true },
@@ -103,10 +136,11 @@ class TadoHijackScheduleCard extends LitElement {
   private _day: DayName = "monday";
   private _room: string | null = null;
   private _selected: number | null = null;
-  private _drafts: Record<string, Week> = {};
+  private _drafts: Record<string, Draft> = {};
   private _copyOpen = false;
   private _copyDays: DayName[] = [];
   private _copyRooms: string[] = [];
+  private _copyScope: "group" | "week" = "group";
   private _saving = false;
   private _error: string | null = null;
   private _now = 0;
@@ -169,22 +203,71 @@ class TadoHijackScheduleCard extends LitElement {
     return only ? this._zones.filter((z) => only.includes(z.climate)) : this._zones;
   }
 
+  private _zone(climate: string): Zone | undefined {
+    return this._zones.find((z) => z.climate === climate);
+  }
+
   private _week(zone: Zone): Week | null {
-    return this._drafts[zone.climate] ?? zone.week;
+    return this._drafts[zone.climate]?.week ?? zone.week;
   }
 
-  private _dirty(zone: Zone): DayName[] {
-    const draft = this._drafts[zone.climate];
-    return draft ? changedDays(zone.week, draft) : [];
+  private _layout(zone: Zone): Layout {
+    return this._drafts[zone.climate]?.layout ?? zone.layout ?? "seven_day";
   }
 
-  private _edit(climate: string, day: DayName, blocks: Block[]): void {
-    const zone = this._zones.find((z) => z.climate === climate);
-    const base = this._drafts[climate] ?? zone?.week;
-    if (!base) return;
-    const week = cloneWeek(base);
-    week[day] = blocks;
-    this._drafts = { ...this._drafts, [climate]: week };
+  /** Away temperature as Tado has it now (live entity state first). */
+  private _awaySaved(zone: Zone): number | null {
+    const st = zone.away_entity ? this.hass?.states[zone.away_entity] : undefined;
+    const v = st ? Number(st.state) : NaN;
+    return Number.isFinite(v) ? v : zone.away_temperature;
+  }
+
+  private _away(zone: Zone): number | null {
+    return this._drafts[zone.climate]?.away ?? this._awaySaved(zone);
+  }
+
+  private _changes(zone: Zone): Changes {
+    const d = this._drafts[zone.climate];
+    return {
+      days: d?.week ? changedDays(zone.week, d.week) : [],
+      layout: d?.layout !== undefined && d.layout !== zone.layout,
+      away: d?.away !== undefined && d.away !== this._awaySaved(zone),
+    };
+  }
+
+  private _dirty(zone: Zone): boolean {
+    const c = this._changes(zone);
+    return c.days.length > 0 || c.layout || c.away;
+  }
+
+  private _patch(climate: string, patch: Draft): void {
+    this._drafts = { ...this._drafts, [climate]: { ...this._drafts[climate], ...patch } };
+  }
+
+  /** Days the room editor is editing: the selected day's group in the room's layout. */
+  private _group(zone: Zone): DayName[] {
+    return groupOf(this._layout(zone), this._day);
+  }
+
+  /** Room editor edit: the blocks go to every day of the selected group. */
+  private _editGroup(zone: Zone, blocks: Block[]): void {
+    const week = this._week(zone);
+    if (!week) return;
+    this._patch(zone.climate, { week: setDays(week, this._group(zone), blocks) });
+  }
+
+  /** Switch layout. Going coarser makes each group follow the selected day. */
+  private _setLayout(zone: Zone, layout: Layout): void {
+    const week = this._week(zone);
+    if (!week) return;
+    const patch: Draft = { layout };
+    if (!layoutFits(week, layout)) patch.week = applyLayout(week, layout, this._day);
+    this._patch(zone.climate, patch);
+    this._selected = null;
+  }
+
+  private _setAway(zone: Zone, value: number): void {
+    this._patch(zone.climate, { away: Math.round(value * 10) / 10 });
   }
 
   private _currentTemp(zone: Zone): number | null {
@@ -203,15 +286,22 @@ class TadoHijackScheduleCard extends LitElement {
 
   private async _save(): Promise<void> {
     if (!this.hass) return;
-    const dirty = this._zones.filter((z) => this._dirty(z).length);
+    const dirty = this._zones.filter((z) => this._dirty(z));
     this._saving = true;
     this._error = null;
     try {
       for (const zone of dirty) {
-        const week = this._drafts[zone.climate];
-        const clean = {} as Week;
-        for (const d of DAYS) clean[d] = normaliseDay(week[d]);
-        await this.hass.callWS({ type: `${DOMAIN}/save`, climate: zone.climate, week: clean });
+        const draft = this._drafts[zone.climate];
+        const changes = this._changes(zone);
+        const msg: Record<string, unknown> = { type: `${DOMAIN}/save`, climate: zone.climate };
+        if (changes.layout) msg.layout = draft.layout;
+        if (changes.away) msg.away_temperature = draft.away;
+        if (changes.days.length && draft.week) {
+          const clean = {} as Week;
+          for (const d of DAYS) clean[d] = normaliseDay(draft.week[d]);
+          msg.week = clean;
+        }
+        await this.hass.callWS(msg);
         const { [zone.climate]: _done, ...rest } = this._drafts;
         this._drafts = rest;
       }
@@ -225,23 +315,47 @@ class TadoHijackScheduleCard extends LitElement {
   private _discard(): void {
     this._drafts = {};
     this._selected = null;
-    this._copyOpen = false;
+    this._closeCopy();
   }
 
-  private _applyCopy(): void {
-    if (!this._room) return;
-    const zone = this._zones.find((z) => z.climate === this._room);
-    const src = zone && this._week(zone);
-    if (!src) return;
-    const blocks = src[this._day];
-    const rooms = new Set([this._room, ...this._copyRooms]);
-    for (const climate of rooms) {
-      const days = climate === this._room ? this._copyDays : [this._day, ...this._copyDays];
-      for (const d of new Set(days)) this._edit(climate, d, blocks.map((b) => [...b] as Block));
-    }
+  private _closeCopy(): void {
     this._copyOpen = false;
     this._copyDays = [];
     this._copyRooms = [];
+    this._copyScope = "group";
+  }
+
+  /**
+   * Copy the selected group (to other groups here and/or other rooms), or the
+   * whole week and its layout to other rooms. A target room whose layout no
+   * longer fits its new week switches to the simplest layout that does.
+   */
+  private _applyCopy(): void {
+    const zone = this._room ? this._zone(this._room) : undefined;
+    const src = zone && this._week(zone);
+    if (!zone || !src) return;
+    const layout = this._layout(zone);
+    if (this._copyScope === "week") {
+      for (const climate of this._copyRooms) {
+        this._patch(climate, { week: cloneWeek(src), layout });
+      }
+      this._closeCopy();
+      return;
+    }
+    const blocks = src[this._day];
+    const targetDays = [...new Set(this._copyDays.flatMap((d) => groupOf(layout, d)))];
+    if (targetDays.length) this._patch(zone.climate, { week: setDays(src, targetDays, blocks) });
+    const roomDays = [...new Set([...this._group(zone), ...targetDays])];
+    for (const climate of this._copyRooms) {
+      const target = this._zone(climate);
+      const base = target && this._week(target);
+      if (!target || !base) continue;
+      const week = setDays(base, roomDays, blocks);
+      const patch: Draft = { week };
+      if (!layoutFits(week, this._layout(target))) patch.layout = bestLayout(week);
+      this._patch(climate, patch);
+    }
+    this._closeCopy();
   }
 
   // ----- drag -----------------------------------------------------------------
@@ -258,10 +372,10 @@ class TadoHijackScheduleCard extends LitElement {
     if (!this._drag || !this._room) return;
     const rect = this._drag.el.getBoundingClientRect();
     const minute = ((ev.clientX - rect.left) / rect.width) * DAY_MINUTES;
-    const zone = this._zones.find((z) => z.climate === this._room);
+    const zone = this._zone(this._room);
     const week = zone && this._week(zone);
-    if (!week) return;
-    this._edit(this._room, this._day, moveBoundary(week[this._day], this._drag.index, minute));
+    if (!zone || !week) return;
+    this._editGroup(zone, moveBoundary(week[this._day], this._drag.index, minute));
   }
 
   private _endDrag(): void {
@@ -281,22 +395,24 @@ class TadoHijackScheduleCard extends LitElement {
     `;
   }
 
-  private _renderDays(): TemplateResult {
+  /** Day tabs: one per day, or one per group of a room's layout. */
+  private _renderDays(groups: DayName[][] = DAYS.map((d) => [d])): TemplateResult {
     const today = this.hass ? nowIn(this.hass.config.time_zone).day : null;
     return html`<div class="chips" role="tablist">
-      ${DAYS.map(
-        (d) => html`<button
+      ${groups.map((g) => {
+        const on = g.includes(this._day);
+        return html`<button
           role="tab"
-          aria-selected=${d === this._day}
-          class="chip ${d === this._day ? "on" : ""} ${d === today ? "today" : ""}"
+          aria-selected=${on}
+          class="chip ${on ? "on" : ""} ${today && g.includes(today) ? "today" : ""}"
           @click=${() => {
-            this._day = d;
+            if (!on) this._day = g[0];
             this._selected = null;
           }}
         >
-          ${DAY_SHORT[d]}
-        </button>`,
-      )}
+          ${groupLabel(g)}
+        </button>`;
+      })}
     </div>`;
   }
 
@@ -304,11 +420,11 @@ class TadoHijackScheduleCard extends LitElement {
     return html`<div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>`;
   }
 
-  private _nowLine(): TemplateResult | typeof nothing {
+  private _nowLine(days: DayName[] = [this._day]): TemplateResult | typeof nothing {
     if (!this.hass) return nothing;
     void this._now;
     const now = nowIn(this.hass.config.time_zone);
-    if (now.day !== this._day) return nothing;
+    if (!days.includes(now.day)) return nothing;
     return html`<div class="now" style="left:${(now.minute / DAY_MINUTES) * 100}%"></div>`;
   }
 
@@ -334,7 +450,7 @@ class TadoHijackScheduleCard extends LitElement {
         ${this._visible.map((zone) => {
           const week = this._week(zone);
           const temp = this._currentTemp(zone);
-          const dirty = this._dirty(zone).includes(this._day);
+          const dirty = this._changes(zone).days.includes(this._day);
           return html`
             <button class="name" @click=${() => this._openRoom(zone)}>
               ${zone.name}${dirty ? html`<span class="dot" title="Unsaved"></span>` : nothing}
@@ -370,7 +486,7 @@ class TadoHijackScheduleCard extends LitElement {
   private _openRoom(zone: Zone): void {
     this._room = zone.climate;
     this._selected = null;
-    this._copyOpen = false;
+    this._closeCopy();
   }
 
   private _renderRoom(zone: Zone): TemplateResult {
@@ -382,6 +498,9 @@ class TadoHijackScheduleCard extends LitElement {
       t === null ? 14 : 22 + (Math.min(max, Math.max(min, t)) - min) / (max - min) * 78;
     const day = week?.[this._day] ?? [];
     const editable = this._isAdmin && !!week;
+    const layout = this._layout(zone);
+    const group = this._group(zone);
+    const mixed = !!week && group.some((d) => !daysEqual(week[d], week[this._day]));
     return html`
       <div class="head">
         <button class="back" aria-label="Back to house" @click=${() => (this._room = null)}>‹</button>
@@ -389,7 +508,12 @@ class TadoHijackScheduleCard extends LitElement {
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
       </div>
-      ${this._renderDays()}
+      ${this._renderLayout(zone, layout, editable)}
+      ${this._renderDays(layoutGroups(layout))}
+      ${mixed
+        ? html`<div class="note">${groupLabel(group)} aren't all the same in Tado. Showing
+            ${DAY_SHORT[this._day]}; an edit here applies to all of ${groupLabel(group)}.</div>`
+        : nothing}
       ${zone.message && zone.status !== "in_sync"
         ? html`<div class="note ${zone.status === "error" ? "err" : ""}">${zone.message}</div>`
         : nothing}
@@ -422,21 +546,66 @@ class TadoHijackScheduleCard extends LitElement {
         ${temp !== null && temp >= min && temp <= max
           ? html`<div class="curline" style="bottom:${height(temp)}%" title="Now ${temp}°"></div>`
           : nothing}
-        ${this._nowLine()}
+        ${this._nowLine(group)}
       </div>
       ${this._axis()}
       ${editable && this._selected !== null && day[this._selected]
         ? this._renderBlockPanel(zone, day, this._selected)
         : nothing}
       ${editable ? this._renderCopy(zone) : nothing}
+      ${this._renderAway(zone)}
     `;
+  }
+
+  private _renderLayout(zone: Zone, layout: Layout, editable: boolean): TemplateResult {
+    return html`<div class="chips layout" role="radiogroup" aria-label="Day layout">
+      <span class="lbl">Days</span>
+      ${LAYOUTS.map(
+        (l) => html`<button
+          role="radio"
+          aria-checked=${l === layout}
+          class="chip ${l === layout ? "on" : ""}"
+          ?disabled=${!editable}
+          title=${l === "seven_day" ? "Edit each day separately" : `Edit ${LAYOUT_LABEL[l]} together`}
+          @click=${() => l !== layout && this._setLayout(zone, l)}
+        >
+          ${LAYOUT_LABEL[l]}
+        </button>`,
+      )}
+    </div>`;
+  }
+
+  private _renderAway(zone: Zone): TemplateResult | typeof nothing {
+    if (!zone.away_entity) return nothing;
+    const v = this._away(zone);
+    const label = v === null ? "unknown" : v === 0 ? "Off" : `${v} °C`;
+    const step = zone.step || 0.5;
+    const up = () => this._setAway(zone, !v || v < AWAY_MIN ? AWAY_MIN : Math.min(AWAY_MAX, v + step));
+    const down = () => this._setAway(zone, !v || v - step < AWAY_MIN ? 0 : v - step);
+    return html`<div class="panel away">
+      <div class="away-row">
+        <span>
+          <span class="panel-head">Away temperature</span><br />
+          <span class="away-val">${label}</span>
+          ${this._changes(zone).away ? html`<span class="dot" title="Unsaved"></span>` : nothing}
+        </span>
+        ${this._isAdmin && v !== null
+          ? html`<span class="chips">
+              <button class="chip ${v === 0 ? "on" : ""}" @click=${() => this._setAway(zone, 0)}>Off</button>
+              <button class="chip" aria-label="Cooler away temperature" ?disabled=${v === 0} @click=${down}>−</button>
+              <button class="chip" aria-label="Warmer away temperature" ?disabled=${v >= AWAY_MAX} @click=${up}>+</button>
+            </span>`
+          : nothing}
+      </div>
+      <div class="hint">Used when everyone is out (Tado geofencing). Off means frost protection only.</div>
+    </div>`;
   }
 
   private _renderBlockPanel(zone: Zone, day: Block[], i: number): TemplateResult {
     const [s, e, t] = day[i];
     const step = zone.step || 0.5;
     // Equal neighbours stay separate while editing; saving normalises them.
-    const set = (v: number | null) => this._edit(zone.climate, this._day, setTemp(day, i, v));
+    const set = (v: number | null) => this._editGroup(zone, setTemp(day, i, v));
     const base = t ?? 18;
     return html`<div class="panel">
       <div class="panel-head">${fmt(s)}–${fmt(e)} · ${t === null ? "off" : `${t} °C`}</div>
@@ -450,56 +619,91 @@ class TadoHijackScheduleCard extends LitElement {
       </div>
       <div class="chips">
         <button class="chip" ?disabled=${e - s < 30}
-          @click=${() => this._edit(zone.climate, this._day, splitBlock(day, i))}>Split</button>
+          @click=${() => this._editGroup(zone, splitBlock(day, i))}>Split</button>
         <button class="chip" ?disabled=${i >= day.length - 1}
-          @click=${() => this._edit(zone.climate, this._day, mergeNext(day, i))}>Merge with next</button>
+          @click=${() => this._editGroup(zone, mergeNext(day, i))}>Merge with next</button>
       </div>
     </div>`;
   }
 
   private _renderCopy(zone: Zone): TemplateResult {
+    const group = this._group(zone);
     if (!this._copyOpen) {
       return html`<div class="row"><button class="btn" @click=${() => (this._copyOpen = true)}>
-        Copy ${DAY_SHORT[this._day]} to…</button></div>`;
+        Copy…</button></div>`;
     }
     const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+    const week = this._copyScope === "week";
+    const others = layoutGroups(this._layout(zone)).filter((g) => !g.includes(this._day));
+    const rooms = this._zones.filter((z) => z.climate !== zone.climate && z.week);
+    const can = week ? this._copyRooms.length > 0 : this._copyDays.length > 0 || this._copyRooms.length > 0;
     return html`<div class="panel">
-      <div class="panel-head">Copy ${zone.name} ${DAY_SHORT[this._day]} to</div>
-      <div class="chips">
-        ${DAYS.filter((d) => d !== this._day).map(
-          (d) => html`<button class="chip ${this._copyDays.includes(d) ? "on" : ""}"
-            @click=${() => (this._copyDays = toggle(this._copyDays, d))}>${DAY_SHORT[d]}</button>`,
-        )}
+      <div class="panel-head">Copy from ${zone.name}</div>
+      <div class="chips" role="radiogroup" aria-label="What to copy">
+        <button role="radio" aria-checked=${!week} class="chip ${!week ? "on" : ""}"
+          @click=${() => (this._copyScope = "group")}>${groupLabel(group)}</button>
+        <button role="radio" aria-checked=${week} class="chip ${week ? "on" : ""}"
+          @click=${() => {
+            this._copyScope = "week";
+            this._copyDays = [];
+          }}>Whole week</button>
       </div>
-      <div class="panel-head">and the same day${this._copyDays.length ? "s" : ""} in</div>
+      ${!week && others.length
+        ? html`<div class="panel-head">to</div>
+            <div class="chips">
+              ${others.map(
+                (g) => html`<button class="chip ${this._copyDays.includes(g[0]) ? "on" : ""}"
+                  @click=${() => (this._copyDays = toggle(this._copyDays, g[0]))}>${groupLabel(g)}</button>`,
+              )}
+            </div>`
+        : nothing}
+      <div class="panel-head">
+        ${week ? "to rooms (their whole week and day layout are replaced)" : others.length ? "and the same days in" : "to the same days in"}
+      </div>
       <div class="chips">
-        ${this._zones
-          .filter((z) => z.climate !== zone.climate && z.week)
-          .map(
-            (z) => html`<button class="chip ${this._copyRooms.includes(z.climate) ? "on" : ""}"
-              @click=${() => (this._copyRooms = toggle(this._copyRooms, z.climate))}>${z.name}</button>`,
-          )}
+        ${rooms.map(
+          (z) => html`<button class="chip ${this._copyRooms.includes(z.climate) ? "on" : ""}"
+            @click=${() => (this._copyRooms = toggle(this._copyRooms, z.climate))}>${z.name}</button>`,
+        )}
+        ${rooms.length > 1
+          ? html`<button class="chip" @click=${() =>
+              (this._copyRooms = this._copyRooms.length === rooms.length ? [] : rooms.map((z) => z.climate))}>
+              ${this._copyRooms.length === rooms.length ? "None" : "All rooms"}</button>`
+          : nothing}
       </div>
       <div class="row">
-        <button class="btn" @click=${() => (this._copyOpen = false)}>Cancel</button>
-        <button class="btn primary" ?disabled=${!this._copyDays.length && !this._copyRooms.length}
-          @click=${this._applyCopy}>Copy</button>
+        <button class="btn" @click=${this._closeCopy}>Cancel</button>
+        <button class="btn primary" ?disabled=${!can} @click=${this._applyCopy}>Copy</button>
       </div>
     </div>`;
   }
 
+  private _describe(zone: Zone, c: Changes): string {
+    const parts: string[] = [];
+    if (c.layout) parts.push(`layout ${LAYOUT_LABEL[this._layout(zone)]}`);
+    if (c.days.length) {
+      // Name whole groups of the room's layout ("Mon–Fri") rather than each day.
+      const names = layoutGroups(this._layout(zone))
+        .flatMap((g) => (g.every((d) => c.days.includes(d)) ? [groupLabel(g)] : g.filter((d) => c.days.includes(d)).map((d) => DAY_SHORT[d])));
+      parts.push(`schedule ${names.join(", ")}`);
+    }
+    if (c.away) {
+      const v = this._away(zone);
+      parts.push(`away ${v === 0 ? "off" : `${v} °C`}`);
+    }
+    return parts.join("; ");
+  }
+
   private _renderFooter(): TemplateResult | typeof nothing {
     const dirty = this._zones
-      .map((z) => ({ z, days: this._dirty(z) }))
-      .filter((x) => x.days.length);
+      .map((z) => ({ z, c: this._changes(z) }))
+      .filter(({ c }) => c.days.length || c.layout || c.away);
     if (!dirty.length && !this._error) return nothing;
     return html`
       ${dirty.length
         ? html`<div class="changes">
             <div class="panel-head">Unsaved changes</div>
-            ${dirty.map(
-              ({ z, days }) => html`<div>${z.name}: ${days.map((d) => DAY_SHORT[d]).join(", ")}</div>`,
-            )}
+            ${dirty.map(({ z, c }) => html`<div>${z.name}: ${this._describe(z, c)}</div>`)}
           </div>`
         : nothing}
       ${this._error ? html`<div class="note err">${this._error}</div>` : nothing}
@@ -563,6 +767,11 @@ class TadoHijackScheduleCard extends LitElement {
     .btn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--divider-color, rgba(127,127,127,.4)); background: none; cursor: pointer; font-size: 13px; }
     .btn.primary { border-color: var(--primary-color); color: var(--primary-color); }
     .btn:disabled { opacity: .5; cursor: default; }
+    .layout { align-items: center; }
+    .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
+    .away-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .away-val { font-size: 15px; }
+    .away .hint { margin: 2px 0 0; }
   `;
 }
 

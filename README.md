@@ -5,6 +5,9 @@ Edit Tado heating schedules from Home Assistant, and keep them in step with the 
 - **One schedule helper per room** (`schedule.heating_<room>`), seeded from the room's current Tado weekly plan. Each block carries its temperature; gaps are heating off.
 - **Two-way sync.** Edit the helper (with the card, HA's helper dialog or an automation) and the change goes to Tado. Edit in the Tado app and the helper follows.
 - **A dashboard card** showing every room across 24 hours, plus a per-room editor: drag block edges (15-minute snap), tap a block to set a temperature or turn it off, split and merge blocks, copy a day to other days and rooms, review the changes and then save.
+- **Day layouts.** Edit a room as **Mon–Sun** (one schedule), **Mon–Fri · Sat · Sun**, or **Each day**, switched per room in the editor. It only changes how you edit: an edit to "Mon–Fri" writes all five days, and Tado can stay on its seven-day timetable. Switching to a coarser layout makes each group follow the day you have selected (as an unsaved change you can discard). Until you pick one, a room shows the simplest layout its week fits.
+- **Copy a whole schedule** from one room to others (week and layout), as well as a day or group of days.
+- **Away temperature** per room (what Tado heats to when everyone is out, or Off for frost protection only), set in the room editor and saved with the rest.
 
 It sits on top of [Tado Hijack](https://github.com/banter240/tado_hijack), which does the Tado API work (`tado_hijack.set_schedule` and the `calendar.*_zone_plan` cache). This integration makes no Tado API calls of its own.
 
@@ -60,7 +63,8 @@ For each room the integration remembers the week that both sides last agreed on 
 - `sensor.<room>_schedule_sync`, attached to the Tado room device: `in_sync`, `pending`, `pushing`, `waiting_for_tado`, `conflict` or `error`. Attributes give the linked helper, the last push and pull, and the last message.
 - Event `tado_hijack_schedules_event`, with `type` one of `created`, `pulled`, `pushed`, `conflict`, `error` or `linked`, plus `climate`, `helper`, `zone`, `days` and `message`. Use it to send notifications your own way.
 - Service `tado_hijack_schedules.sync_zone` (`entity_id`, `direction: reconcile | pull | push`). `pull` also recreates a deleted helper.
-- Websocket commands used by the card: `tado_hijack_schedules/zones`, `/subscribe`, and `/save` (admin only).
+- Websocket commands used by the card: `tado_hijack_schedules/zones`, `/subscribe`, and `/save` (admin only). `/save` takes `climate` plus any of `week`, `layout` (`one_day`, `three_day` or `seven_day`) and `away_temperature` (°C, 0 is off).
+- Layouts are stored with the integration's sync state, so every device sees the same one. The away temperature is written through Tado Hijack's `number.<room>_away_temperature`.
 
 ## Notes and limits
 

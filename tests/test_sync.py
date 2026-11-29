@@ -23,7 +23,7 @@ from custom_components.tado_hijack_schedules.model import (
     week_to_json,
 )
 
-from .conftest import CALENDAR, CLIMATE, HELPER, FakeHijack
+from .conftest import AWAY, CALENDAR, CLIMATE, HELPER, FakeHijack
 from .test_model import WINNIE_PLAN
 
 STATUS = "sensor.winnies_room_schedule_sync"
@@ -283,3 +283,91 @@ async def test_restart_with_plan_late_recovers(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(STATUS).state == "in_sync"
     assert hijack.calls == []
+
+
+async def _ws(client, **msg):
+    await client.send_json_auto_id(msg)
+    return await client.receive_json()
+
+
+async def test_layout_defaults_to_week_shape_and_persists(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    hijack: FakeHijack,
+    hass_ws_client,
+) -> None:
+    client = await hass_ws_client(hass)
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    # Winnie's plan has identical weekdays: shown as Mon-Fri / Sat / Sun.
+    assert zone["layout"] == "three_day"
+    assert zone["layout_saved"] is False
+
+    msg = await _ws(client, type=f"{DOMAIN}/save", climate=CLIMATE, layout="seven_day")
+    assert msg["success"], msg
+    await _settle(hass)
+    assert hijack.calls == []  # a layout is card-only; Tado is untouched
+
+    assert await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    assert zone["layout"] == "seven_day"
+    assert zone["layout_saved"] is True
+    assert zone["status"] == "in_sync"
+
+    msg = await _ws(client, type=f"{DOMAIN}/save", climate=CLIMATE, layout="two_day")
+    assert not msg["success"]
+
+
+async def test_away_temperature_read_and_set(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    hijack: FakeHijack,
+    hass_ws_client,
+) -> None:
+    client = await hass_ws_client(hass)
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    assert zone["away_entity"] == AWAY
+    assert zone["away_temperature"] == 12.0
+
+    msg = await _ws(
+        client, type=f"{DOMAIN}/save", climate=CLIMATE, away_temperature=14.5
+    )
+    assert msg["success"], msg
+    assert hijack.away_calls == [14.5]
+    assert hass.states.get(AWAY).state == "14.5"
+
+    msg = await _ws(client, type=f"{DOMAIN}/save", climate=CLIMATE, away_temperature=0)
+    assert msg["success"], msg
+    assert hijack.away_calls == [14.5, 0.0]
+
+    msg = await _ws(client, type=f"{DOMAIN}/save", climate=CLIMATE, away_temperature=40)
+    assert not msg["success"]
+    assert hijack.away_calls == [14.5, 0.0]
+    assert hijack.calls == []
+
+
+async def test_save_week_layout_and_away_together(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+    hijack: FakeHijack,
+    hass_ws_client,
+) -> None:
+    client = await hass_ws_client(hass)
+    week = week_from_tado_plan(WINNIE_PLAN)
+    for day in ("saturday", "sunday"):
+        week[day] = week["monday"]
+    msg = await _ws(
+        client,
+        type=f"{DOMAIN}/save",
+        climate=CLIMATE,
+        week=week_to_json(week),
+        layout="one_day",
+        away_temperature=10,
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    assert week_from_tado_plan(hass.states.get(CALENDAR).attributes["plan"]) == week
+    assert hijack.away_calls == [10.0]
+    zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
+    assert zone["layout"] == "one_day"

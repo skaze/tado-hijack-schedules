@@ -10,6 +10,7 @@ from custom_components.tado_hijack_schedules.model import (
     best_timetable,
     changed_days,
     helper_days_from_week,
+    layout_fits,
     normalise_day,
     plan_writes,
     tado_blocks,
@@ -188,3 +189,12 @@ def test_changed_days() -> None:
     b["sunday"] = normalise_day([(0, 1440, None)])
     assert changed_days(a, b) == ["sunday"]
     assert changed_days(None, b) == list(DAYS)
+
+
+def test_layout_fits() -> None:
+    week = week_from_tado_plan(WINNIE_PLAN)
+    assert layout_fits(week, "seven_day")
+    assert layout_fits(week, "three_day")
+    assert not layout_fits(week, "one_day")
+    week["tuesday"] = normalise_day([(0, 1440, 20)])
+    assert not layout_fits(week, "three_day")

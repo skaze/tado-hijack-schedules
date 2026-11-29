@@ -88,6 +88,8 @@ class ZoneSync:
         self.message: str | None = None
         self.last_push: datetime | None = None
         self.last_pull: datetime | None = None
+        # Card editing layout (a model.LAYOUTS value); None = follow the week.
+        self.layout: str | None = None
 
         self._lock = asyncio.Lock()
         self._push_target: Week | None = None
@@ -126,6 +128,11 @@ class ZoneSync:
         if item is None:
             return None
         return week_from_helper(item, TEMP_KEY)
+
+    @callback
+    def notify_changed(self) -> None:
+        """Tell subscribers (status sensor, card) that something changed."""
+        async_dispatcher_send(self.hass, SIGNAL_STATUS, self.zone.climate)
 
     def helper_entity_id(self) -> str:
         """Entity id of the helper (from the registry, falling back to the hint)."""

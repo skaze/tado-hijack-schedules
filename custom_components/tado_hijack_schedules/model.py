@@ -244,6 +244,27 @@ def best_timetable(week: Week) -> str:
     return TIMETABLE_SEVEN_DAY
 
 
+# Editing layouts use Tado's timetable names: how the card groups days while
+# editing. Independent of the timetable Tado actually runs.
+LAYOUTS: tuple[str, ...] = (
+    TIMETABLE_ONE_DAY,
+    TIMETABLE_THREE_DAY,
+    TIMETABLE_SEVEN_DAY,
+)
+LAYOUT_GROUPS: dict[str, tuple[tuple[str, ...], ...]] = {
+    TIMETABLE_ONE_DAY: (DAYS,),
+    TIMETABLE_THREE_DAY: (WEEKDAYS, ("saturday",), ("sunday",)),
+    TIMETABLE_SEVEN_DAY: tuple((d,) for d in DAYS),
+}
+
+
+def layout_fits(week: Week, layout: str) -> bool:
+    """True when every day in each of the layout's groups is identical."""
+    return all(
+        all(week[d] == week[group[0]] for d in group) for group in LAYOUT_GROUPS[layout]
+    )
+
+
 def plan_writes(
     target: Week,
     current: Week | None,

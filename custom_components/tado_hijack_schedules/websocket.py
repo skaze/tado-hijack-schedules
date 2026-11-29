@@ -10,7 +10,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_STATUS
-from .model import DAYS, ScheduleError, week_from_json, week_to_json
+from .model import (
+    DAYS,
+    LAYOUTS,
+    ScheduleError,
+    best_timetable,
+    week_from_json,
+    week_to_json,
+)
 
 if TYPE_CHECKING:
     from . import ScheduleManager
@@ -32,6 +39,12 @@ def zone_payload(hass: HomeAssistant, sync: ZoneSync) -> dict[str, Any]:
         helper = sync.helper_week()
     except ScheduleError as err:
         helper, error = None, str(err)
+    away_state = hass.states.get(sync.zone.away) if sync.zone.away else None
+    try:
+        away = float(away_state.state) if away_state else None
+    except ValueError:
+        away = None  # unavailable / unknown
+    shown = helper or tado
     return {
         "climate": sync.zone.climate,
         "name": sync.friendly_name,
@@ -51,6 +64,11 @@ def zone_payload(hass: HomeAssistant, sync: ZoneSync) -> dict[str, Any]:
         "min_temp": attrs.get("min_temp", 5),
         "max_temp": attrs.get("max_temp", 25),
         "step": attrs.get("target_temp_step", 0.5),
+        # Editing layout: saved choice, else the simplest one the week fits.
+        "layout": sync.layout or (best_timetable(shown) if shown else "seven_day"),
+        "layout_saved": sync.layout is not None,
+        "away_entity": sync.zone.away,
+        "away_temperature": away,
     }
 
 
@@ -100,7 +118,11 @@ _BLOCK = vol.All(
     {
         vol.Required("type"): f"{DOMAIN}/save",
         vol.Required("climate"): str,
-        vol.Required("week"): {vol.Required(day): [_BLOCK] for day in DAYS},
+        vol.Optional("week"): {vol.Required(day): [_BLOCK] for day in DAYS},
+        vol.Optional("layout"): vol.In(LAYOUTS),
+        vol.Optional("away_temperature"): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=30)
+        ),
     }
 )
 @websocket_api.require_admin
@@ -108,16 +130,26 @@ _BLOCK = vol.All(
 async def ws_save(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
-    """Save a zone's week to its helper (which then syncs to Tado)."""
+    """Save a zone's layout, away temperature and/or week.
+
+    The week goes to the helper (which then syncs to Tado); the away
+    temperature goes straight to Hijack's number entity.
+    """
     manager = _manager(hass)
     if manager is None:
         connection.send_error(
             msg["id"], "not_loaded", "Tado Hijack Schedules is not loaded"
         )
         return
+    climate = msg["climate"]
     try:
-        week = week_from_json(msg["week"])
-        await manager.async_save_week(msg["climate"], week)
+        week = week_from_json(msg["week"]) if "week" in msg else None
+        if "layout" in msg:
+            manager.async_set_layout(climate, msg["layout"])
+        if "away_temperature" in msg:
+            await manager.async_set_away(climate, msg["away_temperature"])
+        if week is not None:
+            await manager.async_save_week(climate, week)
     except ScheduleError as err:
         connection.send_error(msg["id"], "invalid_schedule", str(err))
         return

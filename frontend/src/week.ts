@@ -68,6 +68,71 @@ export function changedDays(a: Week | null, b: Week | null): DayName[] {
   return DAYS.filter((d) => !daysEqual(a[d], b[d]));
 }
 
+// ----- editing layouts ---------------------------------------------------------
+// Named after Tado's timetables, but only about how the card groups days while
+// editing: Tado can keep running seven-day whatever the layout.
+
+export type Layout = "one_day" | "three_day" | "seven_day";
+export const LAYOUTS: Layout[] = ["one_day", "three_day", "seven_day"];
+export const LAYOUT_LABEL: Record<Layout, string> = {
+  one_day: "Mon–Sun",
+  three_day: "Mon–Fri · Sat · Sun",
+  seven_day: "Each day",
+};
+
+const WEEKDAYS: DayName[] = ["monday", "tuesday", "wednesday", "thursday", "friday"];
+
+export function layoutGroups(layout: Layout): DayName[][] {
+  if (layout === "one_day") return [[...DAYS]];
+  if (layout === "three_day") return [[...WEEKDAYS], ["saturday"], ["sunday"]];
+  return DAYS.map((d) => [d]);
+}
+
+/** The group of `layout` that contains `day`. */
+export function groupOf(layout: Layout, day: DayName): DayName[] {
+  return layoutGroups(layout).find((g) => g.includes(day)) ?? [day];
+}
+
+export function groupLabel(group: DayName[]): string {
+  return group.length === 1
+    ? DAY_SHORT[group[0]]
+    : `${DAY_SHORT[group[0]]}–${DAY_SHORT[group[group.length - 1]]}`;
+}
+
+/** True when every group of the layout has identical days. */
+export function layoutFits(week: Week, layout: Layout): boolean {
+  return layoutGroups(layout).every((g) => g.every((d) => daysEqual(week[d], week[g[0]])));
+}
+
+/** Simplest layout the week fits exactly (mirrors best_timetable in model.py). */
+export function bestLayout(week: Week): Layout {
+  return LAYOUTS.find((l) => layoutFits(week, l)) ?? "seven_day";
+}
+
+/**
+ * Make a week fit a layout: each group takes the blocks of `source` if it is in
+ * the group, else of the group's first day. A week that already fits is unchanged.
+ */
+export function applyLayout(week: Week, layout: Layout, source: DayName): Week {
+  const out = cloneWeek(week);
+  for (const g of layoutGroups(layout)) {
+    const from = g.includes(source) ? source : g[0];
+    for (const d of g) out[d] = week[from].map((b) => [b[0], b[1], b[2]] as Block);
+  }
+  return out;
+}
+
+/** Copy one day's blocks onto several days. */
+export function setDays(week: Week, days: DayName[], blocks: Block[]): Week {
+  const out = cloneWeek(week);
+  for (const d of days) out[d] = blocks.map((b) => [b[0], b[1], b[2]] as Block);
+  return out;
+}
+
+export function weeksEqual(a: Week | null, b: Week | null): boolean {
+  return changedDays(a, b).length === 0;
+}
+
 export function snap(minutes: number): number {
   return Math.round(minutes / SNAP) * SNAP;
 }

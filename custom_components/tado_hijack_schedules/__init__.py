@@ -35,6 +35,7 @@ from .const import (
 )
 from .helper_store import HelperStore, HelperStoreError
 from .model import (
+    LAYOUTS,
     ScheduleError,
     Week,
     helper_days_from_week,
@@ -86,7 +87,8 @@ class ScheduleManager:
                     "%s is not a Tado Hijack zone with a plan; skipped", climate
                 )
                 continue
-            saved = self._data["zones"].get(climate, {}).get("last_synced")
+            stored = self._data["zones"].get(climate, {})
+            saved = stored.get("last_synced")
             last: Week | None = None
             if saved:
                 try:
@@ -105,6 +107,8 @@ class ScheduleManager:
                     options.get(CONF_CONFIRM_TIMEOUT, DEFAULT_CONFIRM_TIMEOUT)
                 ),
             )
+            if stored.get("layout") in LAYOUTS:
+                sync.layout = stored["layout"]
             self.syncs[climate] = sync
             self._by_helper[zone.helper_id] = sync
         self._unsub_helpers = self.helpers.listen(self._helper_changed)
@@ -126,8 +130,13 @@ class ScheduleManager:
     def _snapshot(self) -> dict[str, Any]:
         zones = self._data.setdefault("zones", {})
         for climate, sync in self.syncs.items():
+            zone = zones.setdefault(climate, {})
             if sync.last_synced is not None:
-                zones[climate] = {"last_synced": week_to_json(sync.last_synced)}
+                zone["last_synced"] = week_to_json(sync.last_synced)
+            if sync.layout is not None:
+                zone["layout"] = sync.layout
+            else:
+                zone.pop("layout", None)
         return self._data
 
     async def async_unload(self) -> None:
@@ -138,11 +147,48 @@ class ScheduleManager:
             await sync.async_stop()
         await self.store.async_save(self._snapshot())
 
-    async def async_save_week(self, climate: str, week: Week) -> None:
-        """Write a week to the zone's helper; the change listener pushes it."""
+    def _sync_for(self, climate: str) -> ZoneSync:
         sync = self.syncs.get(climate)
         if sync is None or self.helpers is None:
             raise ScheduleError(f"{climate} is not managed")
+        return sync
+
+    @callback
+    def async_set_layout(self, climate: str, layout: str | None) -> None:
+        """Remember how the card groups this zone's days while editing."""
+        if layout is not None and layout not in LAYOUTS:
+            raise ScheduleError(f"Unknown layout {layout!r}")
+        sync = self._sync_for(climate)
+        if sync.layout != layout:
+            sync.layout = layout
+            self._schedule_save()
+            sync.notify_changed()
+
+    async def async_set_away(self, climate: str, temperature: float) -> None:
+        """Set the zone's Tado away temperature (0 is off) through Hijack."""
+        sync = self._sync_for(climate)
+        entity_id = sync.zone.away
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if entity_id is None or state is None:
+            raise ScheduleError(f"{sync.friendly_name} has no away temperature")
+        low = float(state.attributes.get("min", 0))
+        high = float(state.attributes.get("max", 25))
+        if not low <= temperature <= high:
+            raise ScheduleError(
+                f"Away temperature must be between {low:g} and {high:g} °C"
+            )
+        await self.hass.services.async_call(
+            "number",
+            "set_value",
+            {ATTR_ENTITY_ID: entity_id, "value": temperature},
+            blocking=True,
+        )
+        sync.notify_changed()
+
+    async def async_save_week(self, climate: str, week: Week) -> None:
+        """Write a week to the zone's helper; the change listener pushes it."""
+        sync = self._sync_for(climate)
+        assert self.helpers is not None
         if self.helpers.get(sync.zone.helper_id) is None:
             raise ScheduleError(
                 "The helper does not exist yet; fetch the Tado plan first"

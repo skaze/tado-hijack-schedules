@@ -6,7 +6,9 @@ import copy
 from typing import Any
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -33,6 +35,7 @@ CLIMATE = "climate.winnies_room"
 CALENDAR = "calendar.tado_home_14_zone_plan"
 FETCH = "button.winnies_room_fetch_weekly_plan"
 HELPER = "schedule.heating_winnies_room"
+AWAY = "number.winnies_room_away_temperature"
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +55,7 @@ class FakeHijack:
         self.calls: list[dict[str, Any]] = []
         self.fetches = 0
         self.accept_writes = True
+        self.away_calls: list[float] = []
 
     def publish(self) -> None:
         """Write the calendar state as Hijack would."""
@@ -96,6 +100,14 @@ class FakeHijack:
         if timetable == self.timetable:
             self.publish()
 
+    async def set_away(self, call: ServiceCall) -> None:
+        value = float(call.data["value"])
+        self.away_calls.append(value)
+        for entity_id in call.data["entity_id"]:
+            old = self.hass.states.get(entity_id)
+            assert old is not None
+            self.hass.states.async_set(entity_id, str(value), old.attributes)
+
     async def press(self, call: ServiceCall) -> None:
         self.fetches += 1
         self.publish()
@@ -138,6 +150,17 @@ async def hijack(hass: HomeAssistant) -> FakeHijack:
         device_id=device.id,
         config_entry=entry,
     )
+    ent.async_get_or_create(
+        "number",
+        "tado_hijack",
+        f"{HIJACK_ENTRY}_away_temperature_14",
+        suggested_object_id="winnies_room_away_temperature",
+        device_id=device.id,
+        config_entry=entry,
+    )
+    hass.states.async_set(
+        AWAY, "12.0", {"min": 0, "max": 25, "step": 0.1, "unit_of_measurement": "°C"}
+    )
     hass.states.async_set(
         CLIMATE, "auto", {"friendly_name": "Winnie’s Room", "current_temperature": 17.4}
     )
@@ -145,6 +168,14 @@ async def hijack(hass: HomeAssistant) -> FakeHijack:
     fake.publish()
     hass.services.async_register("tado_hijack", "set_schedule", fake.set_schedule)
     hass.services.async_register("button", "press", fake.press)
+    hass.services.async_register(
+        "number",
+        "set_value",
+        fake.set_away,
+        schema=cv.make_entity_service_schema(
+            {vol.Required("value"): vol.Coerce(float)}
+        ),
+    )
     assert await async_setup_component(hass, "schedule", {})
     return fake
 

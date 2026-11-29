@@ -13,6 +13,7 @@ from .const import HELPER_PREFIX, HIJACK_DOMAIN
 _PLAN_UID = re.compile(r"_zone_(\d+)_zone_plan$")
 _CLIMATE_UID = re.compile(r"_climate_heating_(\d+)$")
 _FETCH_UID = re.compile(r"_refresh_zone_plan_(\d+)$")
+_AWAY_UID = re.compile(r"_away_temperature_(\d+)$")
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Zone:
     calendar: str
     fetch_button: str | None
     helper_id: str
+    away: str | None = None  # number.<room>_away_temperature
 
     @property
     def helper_entity_hint(self) -> str:
@@ -34,9 +36,10 @@ class Zone:
 def discover_zones(hass: HomeAssistant) -> dict[str, Zone]:
     """Map climate entity_id to Zone for every Hijack heating zone with a plan.
 
-    The climate, its ``calendar.*_zone_plan`` and its fetch button sit on the
-    same Hijack device; the zone number comes from the unique ids. Hot water
-    has no climate entity, so it is never included.
+    The climate, its ``calendar.*_zone_plan``, its fetch button and its away
+    temperature number sit on the same Hijack device; the zone number comes
+    from the unique ids. Hot water has no climate entity, so it is never
+    included.
     """
     registry = er.async_get(hass)
     by_device: dict[str, dict[str, er.RegistryEntry]] = {}
@@ -51,6 +54,8 @@ def discover_zones(hass: HomeAssistant) -> dict[str, Zone]:
             slot["calendar"] = entry
         elif entry.domain == "button" and _FETCH_UID.search(uid):
             slot["fetch"] = entry
+        elif entry.domain == "number" and _AWAY_UID.search(uid):
+            slot["away"] = entry
 
     zones: dict[str, Zone] = {}
     for slot in by_device.values():
@@ -60,12 +65,13 @@ def discover_zones(hass: HomeAssistant) -> dict[str, Zone]:
         match = _PLAN_UID.search(calendar.unique_id)
         assert match
         object_id = climate.entity_id.split(".", 1)[1]
-        fetch = slot.get("fetch")
+        fetch, away = slot.get("fetch"), slot.get("away")
         zones[climate.entity_id] = Zone(
             zone_id=match.group(1),
             climate=climate.entity_id,
             calendar=calendar.entity_id,
             fetch_button=fetch.entity_id if fetch else None,
             helper_id=f"{HELPER_PREFIX}{object_id}",
+            away=away.entity_id if away else None,
         )
     return dict(sorted(zones.items()))
