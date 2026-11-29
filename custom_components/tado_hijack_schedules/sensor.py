@@ -7,7 +7,6 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -23,6 +22,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add one status sensor per managed zone."""
+    _unlink_devices(hass, entry)
     async_add_entities(
         ScheduleSyncSensor(hass, entry, sync)
         for sync in entry.runtime_data.syncs.values()
@@ -30,9 +30,14 @@ async def async_setup_entry(
 
 
 class ScheduleSyncSensor(SensorEntity):
-    """Whether a zone's helper and Tado plan agree."""
+    """Whether a zone's helper and Tado plan agree.
 
-    _attr_has_entity_name = True
+    Not attached to the Hijack zone device: Home Assistant does not merge an
+    entity into another integration's device by identifiers, it creates a
+    duplicate device instead. The entity is named after the room instead.
+    """
+
+    _attr_has_entity_name = False
     _attr_translation_key = "schedule_sync"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = list(STATUSES)
@@ -44,12 +49,9 @@ class ScheduleSyncSensor(SensorEntity):
     ) -> None:
         self._sync = sync
         self._attr_unique_id = f"{entry.entry_id}_{sync.zone.zone_id}_sync"
-        # Attach to the Hijack zone device so it shows with the room.
-        climate = er.async_get(hass).async_get(sync.zone.climate)
-        if climate and climate.device_id:
-            device = dr.async_get(hass).async_get(climate.device_id)
-            if device:
-                self._attr_device_info = {"identifiers": device.identifiers}
+        object_id = sync.zone.climate.split(".", 1)[1]
+        self.entity_id = f"sensor.{object_id}_schedule_sync"
+        self._attr_name = f"{sync.friendly_name} schedule sync"
 
     async def async_added_to_hass(self) -> None:
         """Follow status changes."""
@@ -80,3 +82,10 @@ class ScheduleSyncSensor(SensorEntity):
             "last_push": sync.last_push.isoformat() if sync.last_push else None,
             "last_pull": sync.last_pull.isoformat() if sync.last_pull else None,
         }
+
+
+def _unlink_devices(hass: HomeAssistant, entry: ScheduleConfigEntry) -> None:
+    """Detach this entry from any device (0.1.0 created duplicate zone devices)."""
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        registry.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
