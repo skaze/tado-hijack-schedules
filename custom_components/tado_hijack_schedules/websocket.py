@@ -70,6 +70,7 @@ def zone_payload(hass: HomeAssistant, sync: ZoneSync) -> dict[str, Any]:
         # Editing layout: saved choice, else the simplest one the week fits.
         "layout": sync.layout or (best_timetable(shown) if shown else "seven_day"),
         "layout_saved": sync.layout is not None,
+        "heating_power": sync.zone.heating_power,
         "away_entity": sync.zone.away,
         "away_temperature": away,
         # Early Start: Tado's switch, plus what the integration has learned.

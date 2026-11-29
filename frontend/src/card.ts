@@ -1,4 +1,4 @@
-import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
+import { LitElement, css, html, nothing, svg, type PropertyValues, type TemplateResult } from "lit";
 
 import {
   DAYS,
@@ -31,6 +31,17 @@ import {
   type WarmUp,
   type Week,
 } from "./week.ts";
+import {
+  currentTempAttr,
+  heatingSpans,
+  lastDateFor,
+  numberState,
+  toPoints,
+  zonedMidnight,
+  type HistoryRow,
+  type Point,
+  type YMD,
+} from "./history.ts";
 
 const DOMAIN = "tado_hijack_schedules";
 const VERSION = "0.2.0";
@@ -53,7 +64,21 @@ interface Zone {
   away_entity: string | null;
   away_temperature: number | null;
   early_start: EarlyStart | null;
+  heating_power: string | null;
 }
+
+/** What happened in a room on one date, for the Actual overlay. */
+interface Actual {
+  key: string; // climate|date
+  date: YMD;
+  temps: Point[];
+  spans: [number, number, number][]; // radiator calling: start, end, power %
+  fetched: number; // ms
+  error?: string;
+}
+
+const OVERLAY_KEY = "tado-hijack-schedule-card.actual";
+const ACTUAL_REFRESH_MS = 5 * 60_000;
 
 interface EarlyStart {
   entity: string;
@@ -149,6 +174,8 @@ class TadoHijackScheduleCard extends LitElement {
     _now: { state: true },
     _active: { state: true },
     _editorWidth: { state: true },
+    _overlay: { state: true },
+    _actual: { state: true },
   };
 
   hass?: Hass;
@@ -172,6 +199,16 @@ class TadoHijackScheduleCard extends LitElement {
   private _active: number | null = null;
   private _editorWidth = 0;
   private _resize?: ResizeObserver;
+  /** Actual overlay on/off, remembered per browser. */
+  private _overlay = (() => {
+    try {
+      return localStorage.getItem(OVERLAY_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })();
+  private _actual: Actual | null = null;
+  private _actualLoading: string | null = null;
   private _dayInit = false;
 
   static getStubConfig(): CardConfig {
@@ -192,7 +229,76 @@ class TadoHijackScheduleCard extends LitElement {
     if (this.hass) this._subscribe();
   }
 
+  private _toggleOverlay(): void {
+    this._overlay = !this._overlay;
+    try {
+      localStorage.setItem(OVERLAY_KEY, this._overlay ? "1" : "0");
+    } catch {
+      /* private mode: just don't remember it */
+    }
+  }
+
+  /** Which room and date the overlay should be showing now. */
+  private _actualKey(zone: Zone): string {
+    const d = lastDateFor(this._day, this.hass?.config.time_zone ?? "UTC");
+    return `${zone.climate}|${d.y}-${d.m}-${d.d}`;
+  }
+
+  /** Fetch what happened on the most recent date for the selected day, if needed. */
+  private async _loadActual(zone: Zone): Promise<void> {
+    if (!this.hass) return;
+    const tz = this.hass.config.time_zone;
+    const date = lastDateFor(this._day, tz);
+    const key = this._actualKey(zone);
+    const today = nowIn(tz).day === this._day;
+    const fresh =
+      this._actual?.key === key && (!today || Date.now() - this._actual.fetched < ACTUAL_REFRESH_MS);
+    if (fresh || this._actualLoading === key) return;
+    this._actualLoading = key;
+    const start = zonedMidnight(date, tz);
+    const endMinute = today ? nowIn(tz).minute : DAY_MINUTES;
+    const tempEntity = this._config.sensors?.[zone.climate] ?? zone.climate;
+    const ids = [tempEntity, zone.climate, zone.heating_power].filter(
+      (id, i, all): id is string => !!id && all.indexOf(id) === i,
+    );
+    try {
+      const res = await this.hass.callWS<Record<string, HistoryRow[]>>({
+        type: "history/history_during_period",
+        start_time: new Date(start * 1000).toISOString(),
+        end_time: new Date((start + endMinute * 60) * 1000).toISOString(),
+        entity_ids: ids,
+        minimal_response: false,
+        no_attributes: false,
+        significant_changes_only: false,
+      });
+      const temps = toPoints(
+        res[tempEntity] ?? [],
+        start,
+        endMinute,
+        tempEntity === zone.climate ? currentTempAttr : numberState,
+      );
+      // Radiator calling: the heating power sensor, else the climate's hvac_action.
+      const power = zone.heating_power
+        ? toPoints(res[zone.heating_power] ?? [], start, endMinute, numberState)
+        : toPoints(res[zone.climate] ?? [], start, endMinute, (r) =>
+            r.a?.hvac_action === undefined ? null : r.a.hvac_action === "heating" ? 100 : 0,
+          );
+      this._actual = { key, date, temps, spans: heatingSpans(power), fetched: Date.now() };
+    } catch (err) {
+      this._actual = {
+        key, date, temps: [], spans: [], fetched: Date.now(),
+        error: `Couldn't load history: ${(err as { message?: string })?.message ?? err}`,
+      };
+    } finally {
+      this._actualLoading = null;
+    }
+  }
+
   protected updated(): void {
+    if (this._overlay && this._room) {
+      const zone = this._zone(this._room);
+      if (zone) void this._loadActual(zone);
+    }
     const editor = this.renderRoot.querySelector(".editor");
     if (!editor) return;
     this._resize ??= new ResizeObserver(([entry]) => {
@@ -678,9 +784,14 @@ class TadoHijackScheduleCard extends LitElement {
       ${zone.message && zone.status !== "in_sync"
         ? html`<div class="note ${zone.status === "error" ? "err" : ""}">${zone.message}</div>`
         : nothing}
-      ${editable
-        ? html`<div class="hint">Drag a boundary to move it in 15-minute steps. Tap a block to change it.</div>`
-        : html`<div class="hint">${this._isAdmin ? "No schedule yet." : "Read only: an admin can edit."}</div>`}
+      <div class="hint-row">
+        ${editable
+          ? html`<div class="hint">Drag a boundary to move it in 15-minute steps. Tap a block to change it.</div>`
+          : html`<div class="hint">${this._isAdmin ? "No schedule yet." : "Read only: an admin can edit."}</div>`}
+        <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
+          title="Show the room temperature and when the radiator was calling"
+          @click=${this._toggleOverlay}>Actual</button>
+      </div>
       <div class="editor" @pointermove=${this._onDrag} @pointerup=${this._endDrag} @pointercancel=${this._endDrag}>
         ${day.map(
           ([s, e, t], i) => html`<div
@@ -720,10 +831,12 @@ class TadoHijackScheduleCard extends LitElement {
         ${temp !== null && temp >= min && temp <= max
           ? html`<div class="curline" style="bottom:${height(temp)}%" title="Now ${temp}°"></div>`
           : nothing}
+        ${this._overlay ? this._renderActual(zone, height) : nothing}
         ${this._nowLine(group)}
         ${editable ? this._renderReadout(day) : nothing}
       </div>
       ${day.length ? this._renderDims(day, editable) : this._axis()}
+      ${this._overlay ? this._renderActualKey(zone) : nothing}
       ${editable && this._selected !== null && day[this._selected]
         ? this._renderBlockPanel(zone, day, this._selected)
         : nothing}
@@ -748,6 +861,42 @@ class TadoHijackScheduleCard extends LitElement {
           ${LAYOUT_LABEL[l]}
         </button>`,
       )}
+    </div>`;
+  }
+
+  /** Room temperature line and radiator-calling bars for the selected day's latest date. */
+  private _renderActual(zone: Zone, height: (t: number | null) => number): TemplateResult | typeof nothing {
+    const a = this._actual;
+    if (!a || a.key !== this._actualKey(zone)) return nothing;
+    const y = (t: number) => 100 - height(t);
+    const line = a.temps.map(([m, t]) => `${m.toFixed(1)},${y(t).toFixed(2)}`).join(" ");
+    return html`<svg class="actual" viewBox="0 0 ${DAY_MINUTES} 100" preserveAspectRatio="none" aria-hidden="true">
+      ${a.spans.map(
+        ([s, e, p]) => svg`<rect class="calling" x=${s} width=${Math.max(e - s, 2)}
+          y=${100 - 6 - (p / 100) * 24} height=${6 + (p / 100) * 24}></rect>`,
+      )}
+      ${a.temps.length
+        ? svg`<polyline class="trace-halo" points=${line}></polyline><polyline class="trace" points=${line}></polyline>`
+        : nothing}
+    </svg>`;
+  }
+
+  private _renderActualKey(zone: Zone): TemplateResult {
+    const a = this._actual;
+    const mine = a && a.key === this._actualKey(zone);
+    const when = mine
+      ? new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+          .format(new Date(Date.UTC(a.date.y, a.date.m - 1, a.date.d)))
+      : "";
+    const calling = mine ? a.spans.reduce((sum, [s, e]) => sum + (e - s), 0) : 0;
+    return html`<div class="actual-key">
+      ${!mine
+        ? html`<span>Loading history…</span>`
+        : a.error
+          ? html`<span class="err">${a.error}</span>`
+          : html`<span class="key"><i class="k-line"></i>Room temperature</span>
+              <span class="key"><i class="k-bar"></i>Radiator calling${calling ? html`, ${fmtDuration(Math.round(calling))} in all` : nothing}</span>
+              <span class="when">${when}</span>`}
     </div>`;
   }
 
@@ -1053,6 +1202,20 @@ class TadoHijackScheduleCard extends LitElement {
     .sw { width: 18px; height: 10px; border-radius: 2px; --warm: #ef8a6a; background: repeating-linear-gradient(135deg, var(--warm) 0 3px, transparent 3px 7px); }
     .sw.est { opacity: .6; border-left: 1.5px dashed var(--warm); }
     .sw.seen { border-left: 2px solid var(--primary-text-color); }
+    .hint-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
+    .hint-row .hint { margin: 0; }
+    .hint-row .chip { flex: none; margin: 0; }
+    .actual { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
+    .calling { fill: var(--state-climate-heat-color, #ff8100); opacity: .85; }
+    .trace, .trace-halo { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+    .trace { stroke: var(--primary-text-color, #212121); stroke-width: 1.75; }
+    .trace-halo { stroke: var(--card-background-color, #fff); stroke-width: 4; opacity: .85; }
+    .actual-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: var(--secondary-text-color); margin: 2px 0 6px; }
+    .actual-key .key { margin: 0; }
+    .actual-key .when { margin-left: auto; font-variant-numeric: tabular-nums; }
+    .actual-key .err { color: var(--error-color, #db4437); }
+    .k-line { width: 16px; height: 0; border-top: 2px solid var(--primary-text-color); }
+    .k-bar { width: 6px; height: 11px; border-radius: 1px; background: var(--state-climate-heat-color, #ff8100); }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
     .away-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

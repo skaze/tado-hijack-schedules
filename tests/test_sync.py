@@ -383,6 +383,7 @@ async def test_early_start_toggle_and_learning(
     client = await hass_ws_client(hass)
     zone = (await _ws(client, type=f"{DOMAIN}/zones"))["result"]["zones"][0]
     assert zone["early_start"]["entity"] == EARLY
+    assert zone["heating_power"] == POWER
     assert zone["early_start"]["on"] is False
     assert zone["early_start"]["samples"] == 0
 
