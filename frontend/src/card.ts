@@ -44,7 +44,7 @@ import {
 } from "./history.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 
 interface Zone {
   climate: string;
