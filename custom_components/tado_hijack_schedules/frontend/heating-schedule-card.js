@@ -366,4 +366,4 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     .away-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .away-val { font-size: 15px; }
     .away .hint { margin: 2px 0 0; }
-  `,customElements.get("tado-hijack-schedule-card")||(customElements.define("tado-hijack-schedule-card",Wt),window.customCards??=[],window.customCards.push({type:"tado-hijack-schedule-card",name:"Tado Hijack schedule",description:"View and edit Tado heating schedules for every room.",preview:!1}),console.info("%c tado-hijack-schedule-card 0.2.0 ","background:#185FA5;color:#fff"));
+  `,customElements.get("tado-hijack-schedule-card")||(customElements.define("tado-hijack-schedule-card",Wt),window.customCards??=[],window.customCards.push({type:"tado-hijack-schedule-card",name:"Tado Hijack schedule",description:"View and edit Tado heating schedules for every room.",preview:!1}),console.info("%c tado-hijack-schedule-card 0.3.0 ","background:#185FA5;color:#fff"));
