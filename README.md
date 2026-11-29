@@ -38,6 +38,15 @@ zones:                           # optional, defaults to every managed room
 sensors:                         # optional, room sensor used for the "now" reading
   climate.living_room: sensor.living_room_temperature
 quick_temps: [16, 18, 19, 20, 21]  # optional
+```
+
+With exactly one room in `zones`, the card is that room's editor, always open (no summary rows), which suits a per-room dashboard section:
+
+```yaml
+type: custom:tado-hijack-schedule-card
+zones: [climate.winnies_room]
+sensors:
+  climate.winnies_room: sensor.winnies_room_temperature_sensor_temperature
 min_temp: 12                     # optional, bar-height scale in the room editor
 max_temp: 22
 ```

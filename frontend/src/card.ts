@@ -345,6 +345,8 @@ class TadoHijackScheduleCard extends LitElement {
   }
 
   protected willUpdate(changed: PropertyValues): void {
+    const single = this._single;
+    if (single && this._room !== single) this._room = single;
     if (changed.has("hass") && this.hass) {
       if (!this._dayInit) {
         this._day = nowIn(this.hass.config.time_zone).day;
@@ -367,6 +369,12 @@ class TadoHijackScheduleCard extends LitElement {
   }
 
   // ----- data -----------------------------------------------------------------
+
+  /** The one room this card is limited to, if `zones` names exactly one. */
+  private get _single(): string | null {
+    const only = this._config?.zones;
+    return only?.length === 1 ? only[0] : null;
+  }
 
   private get _visible(): Zone[] {
     const only = this._config.zones;
@@ -673,6 +681,18 @@ class TadoHijackScheduleCard extends LitElement {
 
   protected render(): TemplateResult {
     if (!this._config) return html``;
+    const single = this._single;
+    if (single) {
+      // One room in `zones`: the card is that room's editor, always open.
+      const zone = this._zone(single);
+      return html`<ha-card>
+        ${zone
+          ? this._renderRoom(zone)
+          : html`<div class="head"><span class="title">${this._config.title ?? "Heating schedule"}</span></div>
+              <div class="hint">${this._zones.length ? `${single} isn't a managed room.` : "Loading…"}</div>`}
+        ${this._renderFooter()}
+      </ha-card>`;
+    }
     return html`
       <ha-card @click=${this._cardClick} @keydown=${this._cardKey}>
         ${this._renderHouse()}
@@ -908,9 +928,12 @@ class TadoHijackScheduleCard extends LitElement {
     const mixed = !!week && group.some((d) => !daysEqual(week[d], week[this._day]));
     return html`
       <div class="inline-head">
+        ${this._single ? html`<span class="title">${this._config.title ?? "Heating schedule"}</span>` : nothing}
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
-        <button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Show all</button>
+        ${this._single
+          ? nothing
+          : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Show all</button>`}
       </div>
       <div class="top">
         <div class="top-main">
