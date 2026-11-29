@@ -113,6 +113,11 @@ function nowIn(timeZone: string): { day: DayName; minute: number } {
   };
 }
 
+/** Pixels a duration label needs on the dimension line, arrowheads included. */
+function durationWidth(minutes: number): number {
+  return fmtDuration(minutes).length * 6 + 18;
+}
+
 class TadoHijackScheduleCard extends LitElement {
   static properties = {
     hass: { attribute: false },
@@ -436,7 +441,7 @@ class TadoHijackScheduleCard extends LitElement {
 
   /**
    * Dimension track under the bar: each boundary's time, and a dotted
-   * double-headed line across each block with its temperature. Times that
+   * double-headed line across each block with its length. Times that
    * would collide drop to a second (or third) lane. Times a live drag is
    * moving are lit.
    */
@@ -468,7 +473,7 @@ class TadoHijackScheduleCard extends LitElement {
           @click=${() => editable && (this._selected = i === this._selected ? null : i)}
         >
           <i class="ah l"></i><i class="ah r"></i>
-          ${w >= 30 ? html`<span>${t === null ? "off" : `${t}°`}</span>` : nothing}
+          ${w >= durationWidth(e - s) ? html`<span>${fmtDuration(e - s)}</span>` : nothing}
         </div>`;
       })}
       ${placed.map(({ m, k, lane }) => {

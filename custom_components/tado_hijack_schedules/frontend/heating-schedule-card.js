@@ -12,8 +12,8 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
           @click=${()=>e&&(this._selected=n===this._selected?null:n)}
         >
           <i class="ah l"></i><i class="ah r"></i>
-          ${r>=30?W`<span>${null===o?"off":`${o}°`}</span>`:B}
-        </div>`})}
+          ${r>=(l=i-t,6*Ct(l).length+18)?W`<span>${Ct(i-t)}</span>`:B}
+        </div>`;var l})}
       ${n.map(({m:t,k:e,lane:s})=>{const o=null!==r&&e===r+1,n=0===e?"first":e===i.length-1?"last":"";return W`<span class="tick ${n} ${o?"lit":""}"
           style="left:${t/ct*100}%;top:${14*s}px;--drop:${a-14*s+4}px">
           ${St(t)}
