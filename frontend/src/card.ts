@@ -78,6 +78,8 @@ interface Actual {
 }
 
 const OVERLAY_KEY = "tado-hijack-schedule-card.actual";
+const HOUSE_LAYOUT_KEY = "tado-hijack-schedule-card.overview-days";
+const WEEK_VIEW_KEY = "tado-hijack-schedule-card.whole-week";
 const ACTUAL_REFRESH_MS = 5 * 60_000;
 
 interface EarlyStart {
@@ -175,6 +177,8 @@ class TadoHijackScheduleCard extends LitElement {
     _active: { state: true },
     _editorWidth: { state: true },
     _overlay: { state: true },
+    _houseLayout: { state: true },
+    _weekView: { state: true },
     _actual: { state: true },
   };
 
@@ -208,7 +212,25 @@ class TadoHijackScheduleCard extends LitElement {
     }
   })();
   private _actual: Actual | null = null;
+  /** Whole-week overview: each room's own day groups as stacked lanes. */
+  private _weekView = (() => {
+    try {
+      return localStorage.getItem(WEEK_VIEW_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })();
+  /** Overview day grouping chosen in this browser; null follows the rooms. */
+  private _houseLayout: Layout | null = (() => {
+    try {
+      const v = localStorage.getItem(HOUSE_LAYOUT_KEY);
+      return LAYOUTS.includes(v as Layout) ? (v as Layout) : null;
+    } catch {
+      return null;
+    }
+  })();
   private _actualLoading: string | null = null;
+  private _scrollToRoom = false;
   private _dayInit = false;
 
   static getStubConfig(): CardConfig {
@@ -295,6 +317,10 @@ class TadoHijackScheduleCard extends LitElement {
   }
 
   protected updated(): void {
+    if (this._scrollToRoom) {
+      this._scrollToRoom = false;
+      this.renderRoot.querySelector(".inline")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
     if (this._overlay && this._room) {
       const zone = this._zone(this._room);
       if (zone) void this._loadActual(zone);
@@ -646,11 +672,10 @@ class TadoHijackScheduleCard extends LitElement {
 
   protected render(): TemplateResult {
     if (!this._config) return html``;
-    const room = this._room ? this._zones.find((z) => z.climate === this._room) : undefined;
     return html`
-      <ha-card>
-        ${room ? this._renderRoom(room) : this._renderHouse()}
-        ${this._renderFooter()}
+      <ha-card @click=${this._cardClick} @keydown=${this._cardKey}>
+        ${this._renderHouse()}
+        <div data-keep>${this._renderFooter()}</div>
       </ha-card>
     `;
   }
@@ -704,41 +729,44 @@ class TadoHijackScheduleCard extends LitElement {
         <span class="title">${this._config.title ?? "Heating schedule"}</span>
         ${this._overall()}
       </div>
-      ${this._renderDays()}
-      <div class="grid">
+      <div data-keep>
+        ${this._renderHouseLayout(this._overviewLayout)}
+        ${this._weekView ? nothing : this._renderDays(layoutGroups(this._overviewLayout))}
+      </div>
+      <div class="grid ${this._weekView ? "week" : ""}">
         <span></span>${this._axis()}<span></span>
         ${this._visible.map((zone) => {
           const week = this._week(zone);
           const temp = this._currentTemp(zone);
-          const dirty = this._changes(zone).days.includes(this._day);
+          const dirty = this._dirty(zone);
+          const open = this._room === zone.climate;
           return html`
-            <button class="name" @click=${() => this._openRoom(zone)}>
+            <button class="name ${open ? "open" : ""}" aria-expanded=${open}
+              @click=${(ev: Event) => this._openRoom(zone, ev)}>
               ${zone.name}${dirty ? html`<span class="dot" title="Unsaved"></span>` : nothing}
             </button>
-            <div class="bar" @click=${() => this._openRoom(zone)}>
-              ${week
-                ? week[this._day].map(
-                    ([s, e, t]) => html`<div
-                      class="seg ${t === null ? "off" : ""}"
-                      style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;background:${tempColour(t)}"
-                      title="${fmt(s)}–${fmt(e)} ${t === null ? "off" : `${t} °C`}"
-                    >
-                      ${e - s >= 150 ? (t === null ? "off" : t) : ""}
+            ${this._weekView
+              ? html`<div class="lanes ${open ? "open" : ""}">
+                  ${layoutGroups(this._layout(zone)).map(
+                    (g) => html`<div class="lane ${open && g.includes(this._day) ? "on" : ""}"
+                      title="${zone.name}, ${groupLabel(g)}"
+                      @click=${(ev: Event) => this._openRoomOn(zone, g, ev)}>
+                      <span class="lane-day">${groupLabel(g)}</span>
+                      <div class="bar mini">${this._barContents(zone, week, g)}</div>
                     </div>`,
-                  )
-                : html`<div class="seg missing">${zone.message ?? "No schedule"}</div>`}
-              ${week
-                ? this._warmUps(zone, this._day, week[this._day]).map(
-                    (w) => html`<div class="warm ${w.seen ? "seen" : "est"}"
-                      style="left:${(w.from / DAY_MINUTES) * 100}%;width:${((w.block - w.from) / DAY_MINUTES) * 100}%;--warm:${tempColour(w.target)}"
-                      title="${w.seen ? "Heating came on" : "Heating expected from"} ${fmt(w.from)} for ${w.target}° at ${fmt(w.block)}"></div>`,
-                  )
-                : nothing}
-              ${this._nowLine()}
-            </div>
+                  )}
+                </div>`
+              : html`<div class="bar ${open ? "open" : ""}" @click=${(ev: Event) => this._openRoom(zone, ev)}>
+                  ${this._barContents(zone, week, [this._day])}
+                </div>`}
             <span class="cur ${zone.status === "in_sync" ? "" : "warn"}" title=${zone.message ?? ""}>
               ${zone.status !== "in_sync" ? "!" : temp !== null ? `${temp.toFixed(1)}°` : ""}
             </span>
+            ${open
+              ? html`<div class="inline" data-keep role="region" aria-label="${zone.name} schedule">
+                  ${this._renderRoom(zone)}
+                </div>`
+              : nothing}
           `;
         })}
       </div>
@@ -750,10 +778,119 @@ class TadoHijackScheduleCard extends LitElement {
     `;
   }
 
-  private _openRoom(zone: Zone): void {
+  /**
+   * The overview's day grouping: the choice made here, else the finest layout
+   * any visible room uses, so every room's own day groups are covered.
+   */
+  private get _overviewLayout(): Layout {
+    if (this._houseLayout) return this._houseLayout;
+    const used = this._visible.map((z) => LAYOUTS.indexOf(this._layout(z)));
+    return LAYOUTS[used.length ? Math.max(...used) : LAYOUTS.length - 1];
+  }
+
+  private _setHouseLayout(layout: Layout): void {
+    this._houseLayout = layout;
+    try {
+      localStorage.setItem(HOUSE_LAYOUT_KEY, layout);
+    } catch {
+      /* not remembered in private mode */
+    }
+  }
+
+  private _renderHouseLayout(current: Layout): TemplateResult {
+    const week = this._weekView;
+    return html`<div class="chips layout" role="radiogroup" aria-label="Overview days">
+      <span class="lbl">Days</span>
+      ${LAYOUTS.map(
+        (l) => html`<button role="radio" aria-checked=${!week && l === current} class="chip ${!week && l === current ? "on" : ""}"
+          title=${l === "seven_day" ? "Show each day" : `Show ${LAYOUT_LABEL[l]} as groups`}
+          @click=${() => { this._setWeekView(false); this._setHouseLayout(l); }}>${LAYOUT_LABEL[l]}</button>`,
+      )}
+      <button role="radio" aria-checked=${week} class="chip ${week ? "on" : ""}"
+        title="Every room with each of its own day groups at once"
+        @click=${() => this._setWeekView(!week)}>Whole week</button>
+    </div>`;
+  }
+
+  private _setWeekView(on: boolean): void {
+    this._weekView = on;
+    try {
+      localStorage.setItem(WEEK_VIEW_KEY, on ? "1" : "0");
+    } catch {
+      /* not remembered in private mode */
+    }
+  }
+
+  /** Open a room's editor inline under its row; tapping the open row closes it. */
+  /** One day's blocks, warm-ups and now line inside an overview bar. */
+  private _barContents(zone: Zone, week: Week | null, days: DayName[]): TemplateResult {
+    const day = days.includes(this._day) ? this._day : days[0];
+    if (!week) return html`<div class="seg missing">${zone.message ?? "No schedule"}</div>`;
+    const mini = this._weekView;
+    return html`
+      ${week[day].map(
+        ([s, e, t]) => html`<div
+          class="seg ${t === null ? "off" : ""}"
+          style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;background:${tempColour(t)}"
+          title="${fmt(s)}–${fmt(e)} ${t === null ? "off" : `${t} °C`}"
+        >
+          ${!mini && e - s >= 150 ? (t === null ? "off" : t) : ""}
+        </div>`,
+      )}
+      ${this._warmUps(zone, day, week[day]).map(
+        (w) => html`<div class="warm ${w.seen ? "seen" : "est"}"
+          style="left:${(w.from / DAY_MINUTES) * 100}%;width:${((w.block - w.from) / DAY_MINUTES) * 100}%;--warm:${tempColour(w.target)}"
+          title="${w.seen ? "Heating came on" : "Heating expected from"} ${fmt(w.from)} for ${w.target}° at ${fmt(w.block)}"></div>`,
+      )}
+      ${this._nowLine(days)}
+    `;
+  }
+
+  /** Whole-week lane tapped: open that room on that day (or switch day if it's open). */
+  private _openRoomOn(zone: Zone, days: DayName[], ev: Event): void {
+    ev.stopPropagation();
+    const switchingDay = !days.includes(this._day);
+    if (switchingDay) this._day = days[0];
+    if (this._room === zone.climate && switchingDay) {
+      this._selected = null;
+      return;
+    }
+    this._openRoom(zone);
+  }
+
+  private _openRoom(zone: Zone, ev?: Event): void {
+    ev?.stopPropagation();
+    if (this._room === zone.climate) {
+      this._closeRoom();
+      return;
+    }
     this._room = zone.climate;
     this._selected = null;
+    this._active = null;
     this._closeCopy();
+    this._scrollToRoom = true;
+  }
+
+  private _closeRoom(): void {
+    this._room = null;
+    this._selected = null;
+    this._active = null;
+    this._closeCopy();
+  }
+
+  /** A click anywhere in the summary outside the editor, rows, day tabs or save bar collapses it. */
+  private _cardClick(ev: MouseEvent): void {
+    if (!this._room) return;
+    const keep = ev
+      .composedPath()
+      .some((el) => el instanceof HTMLElement && el.dataset && "keep" in el.dataset);
+    if (!keep) this._closeRoom();
+  }
+
+  private _cardKey(ev: KeyboardEvent): void {
+    if (ev.key === "Escape" && this._room && !this._drag) {
+      this._closeRoom();
+    }
   }
 
   private _renderRoom(zone: Zone): TemplateResult {
@@ -769,11 +906,10 @@ class TadoHijackScheduleCard extends LitElement {
     const group = this._group(zone);
     const mixed = !!week && group.some((d) => !daysEqual(week[d], week[this._day]));
     return html`
-      <div class="head">
-        <button class="back" aria-label="Back to house" @click=${() => (this._room = null)}>‹</button>
-        <span class="title">${zone.name}</span>
+      <div class="inline-head">
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
+        <button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Show all</button>
       </div>
       <div class="top">
         <div class="top-main">
@@ -1213,6 +1349,28 @@ class TadoHijackScheduleCard extends LitElement {
     .sw { width: 18px; height: 10px; border-radius: 2px; --warm: #ef8a6a; background: repeating-linear-gradient(135deg, var(--warm) 0 3px, transparent 3px 7px); }
     .sw.est { opacity: .6; border-left: 1.5px dashed var(--warm); }
     .sw.seen { border-left: 2px solid var(--primary-text-color); }
+    .inline {
+      grid-column: 1 / -1; margin: 0 0 8px; padding: 8px 12px 10px; border-radius: 10px;
+      border: 1px solid var(--divider-color, rgba(127,127,127,.3));
+      background: var(--secondary-background-color, rgba(127,127,127,.04));
+      animation: inline-in .16s ease-out; min-width: 0;
+    }
+    @keyframes inline-in { from { opacity: 0; transform: translateY(-4px); } }
+    @media (prefers-reduced-motion: reduce) { .inline { animation: none; } }
+    .inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+    .btn.show-all { padding: 4px 12px; }
+    .grid.week .axis { padding-left: 52px; }
+    .grid.week { row-gap: 9px; }
+    .lanes { display: grid; gap: 2px; min-width: 0; border-radius: 5px; }
+    .lanes.open { box-shadow: 0 0 0 2px var(--primary-color); }
+    .lane { display: grid; grid-template-columns: 46px 1fr; align-items: center; gap: 6px; cursor: pointer; }
+    .lane-day { font-size: 10.5px; color: var(--secondary-text-color); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .lane.on .lane-day { color: var(--primary-color); font-weight: 600; }
+    .bar.mini { height: 9px; border-radius: 3px; }
+    .bar.mini .seg { border-right-width: 1px; }
+    .lane:hover .bar.mini { filter: brightness(.96); }
+    .name.open { color: var(--primary-text-color); font-weight: 500; }
+    .bar.open { box-shadow: 0 0 0 2px var(--primary-color); }
     .hint-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
     .hint-row .hint { margin: 0; }
     .hint-row .chip { flex: none; margin: 0; }
