@@ -6,7 +6,9 @@ import {
   mergeNext,
   moveBoundary,
   normaliseDay,
+  setTemp,
   splitBlock,
+  stepTemp,
   type Block,
   type Week,
   DAYS,
@@ -48,4 +50,15 @@ test("changedDays", () => {
   const week = Object.fromEntries(DAYS.map((d) => [d, day])) as Week;
   const other = { ...week, sunday: [[0, 1440, null]] as Block[] };
   assert.deepEqual(changedDays(week, other), ["sunday"]);
+});
+
+test("temperature steps are half a degree on the half-degree grid", () => {
+  assert.equal(stepTemp(14, 1), 14.5);
+  assert.equal(stepTemp(14, -1), 13.5);
+  assert.equal(stepTemp(14.1, 1), 14.5); // off-grid values snap
+  assert.equal(stepTemp(14.3, -1), 14);
+  let v = 15;
+  for (let i = 0; i < 10; i++) v = stepTemp(v, -1);
+  assert.equal(v, 10); // no float drift
+  assert.equal(setTemp([[0, 1440, 15]], 0, 14.000000000000004)[0][2], 14);
 });

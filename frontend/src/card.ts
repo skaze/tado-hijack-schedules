@@ -24,6 +24,7 @@ import {
   setDays,
   setTemp,
   splitBlock,
+  stepTemp,
   tempColour,
   type Block,
   type DayName,
@@ -44,7 +45,7 @@ import {
 } from "./history.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.3.2";
+const VERSION = "0.3.3";
 
 interface Zone {
   climate: string;
@@ -1075,9 +1076,8 @@ class TadoHijackScheduleCard extends LitElement {
     // can be sent over what is configured in Tado.
     const known = this._awaySaved(zone) !== null;
     const v = this._away(zone);
-    const step = zone.step || 0.5;
-    const up = () => this._setAway(zone, !v || v < AWAY_MIN ? AWAY_MIN : Math.min(AWAY_MAX, v + step));
-    const down = () => this._setAway(zone, !v || v - step < AWAY_MIN ? 0 : v - step);
+    const up = () => this._setAway(zone, !v || v < AWAY_MIN ? AWAY_MIN : Math.min(AWAY_MAX, stepTemp(v, 1)));
+    const down = () => this._setAway(zone, !v || stepTemp(v, -1) < AWAY_MIN ? 0 : stepTemp(v, -1));
     const value = v === 0 ? "Frost" : `${v} °C`;
     return html`<div class="setting">
       <span class="setting-name"
@@ -1112,7 +1112,6 @@ class TadoHijackScheduleCard extends LitElement {
 
   private _renderBlockPanel(zone: Zone, day: Block[], i: number): TemplateResult {
     const [s, e, t] = day[i];
-    const step = zone.step || 0.5;
     // Equal neighbours stay separate while editing; saving normalises them.
     const set = (v: number | null) => this._editGroup(zone, setTemp(day, i, v));
     const base = t ?? 18;
@@ -1123,8 +1122,8 @@ class TadoHijackScheduleCard extends LitElement {
         ${(this._config.quick_temps ?? []).map(
           (q) => html`<button class="chip ${t === q ? "on" : ""}" @click=${() => set(q)}>${q}</button>`,
         )}
-        <button class="chip" aria-label="Cooler" @click=${() => set(Math.max(zone.min_temp, base - step))}>−</button>
-        <button class="chip" aria-label="Warmer" @click=${() => set(Math.min(zone.max_temp, base + step))}>+</button>
+        <button class="chip" aria-label="Half a degree cooler" @click=${() => set(Math.max(zone.min_temp, stepTemp(base, -1)))}>−</button>
+        <button class="chip" aria-label="Half a degree warmer" @click=${() => set(Math.min(zone.max_temp, stepTemp(base, 1)))}>+</button>
       </div>
       <div class="chips">
         <button class="chip" ?disabled=${e - s < 30}

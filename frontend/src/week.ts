@@ -170,8 +170,17 @@ export function mergeNext(day: Block[], i: number): Block[] {
 
 export function setTemp(day: Block[], i: number, temp: number | null): Block[] {
   const out = day.map((b) => [b[0], b[1], b[2]] as Block);
-  out[i][2] = temp;
+  // One decimal at most, so float noise (14.000000000000004) never shows or saves.
+  out[i][2] = temp === null ? null : Math.round(temp * 10) / 10;
   return out;
+}
+
+/** The −/+ step for temperatures in the card. */
+export const TEMP_STEP = 0.5;
+
+/** One −/+ press: move half a degree and land on the half-degree grid. */
+export function stepTemp(value: number, direction: 1 | -1): number {
+  return Math.round((value + direction * TEMP_STEP) * 2) / 2;
 }
 
 export function fmt(minutes: number): string {
