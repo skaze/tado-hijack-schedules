@@ -46,3 +46,16 @@ async def test_card_is_served(
     resp = await client.get(FRONTEND_URL)
     assert resp.status == 200
     assert "tado-hijack-schedule-card" in await resp.text()
+
+
+async def test_status_sensor_named_by_room_without_duplicate_device(
+    hass: HomeAssistant, integration: MockConfigEntry
+) -> None:
+    from homeassistant.helpers import device_registry as dr
+
+    state = hass.states.get("sensor.winnies_room_schedule_sync")
+    assert state is not None
+    assert state.name.endswith("schedule sync")
+    assert not dr.async_entries_for_config_entry(
+        dr.async_get(hass), integration.entry_id
+    )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -17,6 +16,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
 from .const import (
     CONF_CONFIRM_TIMEOUT,
@@ -161,9 +161,7 @@ type ScheduleConfigEntry = ConfigEntry[ScheduleManager]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the card, websocket API and service once."""
-    version = json.loads((Path(__file__).parent / "manifest.json").read_text())[
-        "version"
-    ]
+    version = (await async_get_integration(hass, DOMAIN)).version
     await hass.http.async_register_static_paths(
         [
             StaticPathConfig(
