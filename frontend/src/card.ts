@@ -198,6 +198,7 @@ class TadoHijackScheduleCard extends LitElement {
     _houseLayout: { state: true },
     _weekView: { state: true },
     _roomWeek: { state: true },
+    _weekOpen: { state: true },
     _actual: { state: true },
   };
 
@@ -244,6 +245,8 @@ class TadoHijackScheduleCard extends LitElement {
   })();
   /** Room editor's Week strip: each of the seven days as a lane. */
   private _roomWeek = false;
+  /** In the whole-week view, whether the selected day's editor is open. */
+  private _weekOpen = true;
   /** Overview day grouping chosen in this browser; null follows the rooms. */
   private _houseLayout: Layout | null = (() => {
     try {
@@ -979,32 +982,8 @@ class TadoHijackScheduleCard extends LitElement {
     const layout = this._layout(zone);
     const group = this._group(zone);
     const mixed = !!week && group.some((d) => !daysEqual(week[d], week[this._day]));
-    return html`
-      <div class="inline-head">
-        ${this._single ? html`<span class="title">${this._config.title ?? "Heating schedule"}</span>` : nothing}
-        <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
-          title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
-        <span class="head-actions">
-          ${editable ? this._renderPanelToggle(day) : nothing}
-          ${this._single
-            ? nothing
-            : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
-        </span>
-      </div>
-      <div class="top">
-        <div class="top-main">
-          ${this._renderLayout(zone, layout, editable)}
-          ${this._renderDays(layoutGroups(layout))}
-        </div>
-        ${this._renderSettings(zone)}
-      </div>
-      ${mixed
-        ? html`<div class="note">${groupLabel(group)} aren't all the same in Tado. Showing
-            ${DAY_SHORT[this._day]}; an edit here applies to all of ${groupLabel(group)}.</div>`
-        : nothing}
-      ${zone.message && zone.status !== "in_sync"
-        ? html`<div class="note ${zone.status === "error" ? "err" : ""}">${zone.message}</div>`
-        : nothing}
+    // One day's editor: the bar, times, keys and the Temp/Copy panel.
+    const detail = html`
       <div class="hint-row">
         ${editable
           ? html`<div class="hint">Drag a boundary to move it in 15-minute steps. Tap a block to change it.</div>`
@@ -1072,12 +1051,39 @@ class TadoHijackScheduleCard extends LitElement {
       <div class="under">
         ${this._renderWarmKey(zone, day)}
       </div>
-      ${this._roomWeek && week ? this._renderRoomWeek(zone, week) : nothing}
       ${editable && this._copyOpen
         ? this._renderCopy(zone)
         : editable && this._selected !== null && day[this._selected]
           ? this._renderBlockPanel(zone, day, this._selected)
           : nothing}
+    `;
+    return html`
+      <div class="inline-head">
+        ${this._single ? html`<span class="title">${this._config.title ?? "Heating schedule"}</span>` : nothing}
+        <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
+          title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
+        <span class="head-actions">
+          ${editable ? this._renderPanelToggle(day) : nothing}
+          ${this._single
+            ? nothing
+            : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
+        </span>
+      </div>
+      <div class="top">
+        <div class="top-main">
+          ${this._renderLayout(zone, layout, editable)}
+          ${this._roomWeek ? nothing : this._renderDays(layoutGroups(layout))}
+        </div>
+        ${this._renderSettings(zone)}
+      </div>
+      ${mixed
+        ? html`<div class="note">${groupLabel(group)} aren't all the same in Tado. Showing
+            ${DAY_SHORT[this._day]}; an edit here applies to all of ${groupLabel(group)}.</div>`
+        : nothing}
+      ${zone.message && zone.status !== "in_sync"
+        ? html`<div class="note ${zone.status === "error" ? "err" : ""}">${zone.message}</div>`
+        : nothing}
+      ${this._roomWeek && week ? this._renderRoomWeek(zone, week, detail) : detail}
     `;
   }
 
@@ -1098,7 +1104,10 @@ class TadoHijackScheduleCard extends LitElement {
       )}
       <button class="chip ${this._roomWeek ? "on" : ""}" aria-pressed=${this._roomWeek}
         title="Show every day of this room's week"
-        @click=${() => (this._roomWeek = !this._roomWeek)}>Whole week</button>
+        @click=${() => {
+          this._roomWeek = !this._roomWeek;
+          this._weekOpen = true;
+        }}>Whole week</button>
     </div>`;
   }
 
@@ -1110,8 +1119,11 @@ class TadoHijackScheduleCard extends LitElement {
     const line = a.temps.map(([m, t]) => `${m.toFixed(1)},${y(t).toFixed(2)}`).join(" ");
     return html`<svg class="actual" viewBox="0 0 ${DAY_MINUTES} 100" preserveAspectRatio="none" aria-hidden="true">
       ${a.spans.map(
-        ([s, e, p]) => svg`<rect class="calling" x=${s} width=${Math.max(e - s, 2)}
-          y=${100 - 6 - (p / 100) * 24} height=${6 + (p / 100) * 24}></rect>`,
+        // Height is the heating power: 100% reaches the top of the editor.
+        ([s, e, p]) => {
+          const h = Math.max(2, Math.min(100, p));
+          return svg`<rect class="calling" x=${s} width=${Math.max(e - s, 2)} y=${100 - h} height=${h}></rect>`;
+        },
       )}
       ${a.temps.length
         ? svg`<polyline class="trace-halo" points=${line}></polyline><polyline class="trace" points=${line}></polyline>`
@@ -1251,20 +1263,31 @@ class TadoHijackScheduleCard extends LitElement {
     </div>`;
   }
 
-  /** This room's whole week, a lane per day; tap one to edit that day. */
-  private _renderRoomWeek(zone: Zone, week: Week): TemplateResult {
+  /**
+   * This room's whole week, a lane per day. Tapping a day opens its editor
+   * inline under that lane; tapping the open day again folds it.
+   */
+  private _renderRoomWeek(zone: Zone, week: Week, detail: TemplateResult): TemplateResult {
     const group = this._group(zone);
     return html`<div class="room-week" role="group" aria-label="${zone.name} week">
-      ${DAYS.map(
-        (d) => html`<div class="lane ${group.includes(d) ? "on" : ""}" title="${DAY_SHORT[d]}"
-          @click=${() => {
-            this._day = d;
-            this._selected = null;
-          }}>
-          <span class="lane-day">${DAY_SHORT[d]}</span>
-          <div class="bar mini">${this._barContents(zone, week, [d], true)}</div>
-        </div>`,
-      )}
+      ${DAYS.map((d) => {
+        const open = this._weekOpen && d === this._day;
+        return html`<div class="lane ${group.includes(d) ? "on" : ""} ${open ? "open" : ""}" title="${DAY_SHORT[d]}"
+            aria-expanded=${open}
+            @click=${() => {
+              if (open) {
+                this._weekOpen = false;
+              } else {
+                this._day = d;
+                this._weekOpen = true;
+              }
+              this._selected = null;
+            }}>
+            <span class="lane-day">${DAY_SHORT[d]}</span>
+            <div class="bar mini">${this._barContents(zone, week, [d], true)}</div>
+          </div>
+          ${open ? html`<div class="week-detail">${detail}</div>` : nothing}`;
+      })}
     </div>`;
   }
 
@@ -1491,7 +1514,7 @@ class TadoHijackScheduleCard extends LitElement {
     .dim.tiny::before, .dim.tiny .ah { opacity: .35; }
     .dim span { position: relative; z-index: 1; padding: 0 4px; background: var(--card-background-color, #fff); color: var(--primary-text-color); font-size: 11px; }
     /* inside the tinted panel, label patches match the wash near the bottom */
-    .inline .dim span { background: color-mix(in srgb, var(--primary-color, #03a9f4) 4%, var(--card-background-color, #fff)); }
+    .inline .dim span { background: var(--wash); }
     .dim.sel { color: var(--primary-color); }
     .dim.sel span { color: var(--primary-color); font-weight: 600; }
     /* Early Start warm-up wedges: stripes in the coming block's colour */
@@ -1516,12 +1539,9 @@ class TadoHijackScheduleCard extends LitElement {
       grid-column: 1 / -1; margin: 0 0 8px; padding: 8px 12px 10px; border-radius: 10px;
       /* a soft wash of the theme's accent, so the open room reads as part of its
          blue-outlined row; mixed from theme colours so it works light and dark */
+      --wash: color-mix(in srgb, var(--primary-color, #03a9f4) 3%, var(--card-background-color, #fff));
       border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 28%, transparent);
-      background: linear-gradient(
-        180deg,
-        color-mix(in srgb, var(--primary-color, #03a9f4) 10%, var(--card-background-color, #fff)),
-        color-mix(in srgb, var(--primary-color, #03a9f4) 3%, var(--card-background-color, #fff)) 70%
-      );
+      background: var(--wash);
       animation: inline-in .16s ease-out; min-width: 0;
     }
     @keyframes inline-in { from { opacity: 0; transform: translateY(-4px); } }
@@ -1544,7 +1564,7 @@ class TadoHijackScheduleCard extends LitElement {
     .hint-row .hint { margin: 0; }
     .hint-row .chip { flex: none; margin: 0; }
     .actual { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
-    .calling { fill: var(--state-climate-heat-color, #ff8100); opacity: .85; }
+    .calling { fill: var(--state-climate-heat-color, #ff8100); opacity: .55; }
     .trace, .trace-halo { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
     .trace { stroke: var(--primary-text-color, #212121); stroke-width: 1.4; opacity: .8; }
     .trace-halo { stroke: var(--card-background-color, #fff); stroke-width: 4; opacity: .85; }
@@ -1595,6 +1615,9 @@ class TadoHijackScheduleCard extends LitElement {
     .panel-actions .btn { padding: 4px 12px; }
     .room-week { display: grid; gap: 3px; margin: 6px 0 2px; }
     .room-week .lane { grid-template-columns: 34px 1fr; }
+    .room-week .lane.open .lane-day { color: var(--primary-color); font-weight: 600; }
+    .room-week .lane.open .bar.mini { box-shadow: 0 0 0 2px var(--primary-color); }
+    .week-detail { margin: 6px 0 10px 40px; min-width: 0; }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
     .under { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
