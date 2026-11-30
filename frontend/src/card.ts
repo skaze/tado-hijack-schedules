@@ -1077,12 +1077,14 @@ class TadoHijackScheduleCard extends LitElement {
       <div class="under">
         ${this._renderWarmKey(zone, day)}
       </div>
-      ${editable && this._copyOpen
+    `;
+    // The Temp or Copy panel, in its own box under the schedule box.
+    const panel =
+      editable && this._copyOpen
         ? this._renderCopy(zone)
         : editable && this._selected !== null && day[this._selected]
           ? this._renderBlockPanel(zone, day, this._selected)
-          : nothing}
-    `;
+          : nothing;
     return html`
       <div class="inline-head">
         ${this._single ? html`<span class="title">${this._config.title ?? "Heating schedule"}</span>` : nothing}
@@ -1098,6 +1100,7 @@ class TadoHijackScheduleCard extends LitElement {
             : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
         </span>
       </div>
+      <div class="panel schedule">
       <div class="top">
         <div class="top-main">
           ${this._renderLayout(zone, layout, editable)}
@@ -1113,6 +1116,8 @@ class TadoHijackScheduleCard extends LitElement {
         ? html`<div class="note ${zone.status === "error" ? "err" : ""}">${zone.message}</div>`
         : nothing}
       ${this._roomWeek && week ? this._renderRoomWeek(zone, week, detail) : detail}
+      </div>
+      ${panel}
     `;
   }
 
@@ -1394,18 +1399,16 @@ class TadoHijackScheduleCard extends LitElement {
           }}>Week</button>
       </div>
       ${!week && others.length
-        ? html`<div class="panel-head">to</div>
-            <div class="chips">
+        ? html`<div class="chips copy-row">
+              <span class="lbl">to</span>
               ${others.map(
                 (g) => html`<button class="chip ${this._copyDays.includes(g[0]) ? "on" : ""}"
                   @click=${() => (this._copyDays = toggle(this._copyDays, g[0]))}>${groupLabel(g)}</button>`,
               )}
             </div>`
         : nothing}
-      <div class="panel-head">
-        ${week ? "to rooms (their whole week and day layout are replaced)" : others.length ? "and the same days in" : "to the same days in"}
-      </div>
-      <div class="chips">
+      <div class="chips copy-row" title=${week ? "Their whole week and day layout are replaced" : ""}>
+        <span class="lbl">${week ? "to" : others.length ? "and also in" : "to"}</span>
         ${rooms.map(
           (z) => html`<button class="chip ${this._copyRooms.includes(z.climate) ? "on" : ""}"
             @click=${() => (this._copyRooms = toggle(this._copyRooms, z.climate))}>${z.name}</button>`,
@@ -1600,6 +1603,8 @@ class TadoHijackScheduleCard extends LitElement {
     .inline-row .name { color: var(--primary-text-color); font-weight: 500; }
     @keyframes inline-in { from { opacity: 0; transform: translateY(-4px); } }
     @media (prefers-reduced-motion: reduce) { .inline { animation: none; } }
+    .panel.schedule { margin-top: 6px; padding: 6px 10px 8px; font-size: inherit; }
+    .panel.schedule > .top .chips.layout { margin-top: 2px; }
     .inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
     .btn.show-all { padding: 4px 12px; }
     .grid.week .axis { padding-left: 52px; }
@@ -1661,6 +1666,8 @@ class TadoHijackScheduleCard extends LitElement {
     .inline-head .status { margin-right: auto; }
     .panel-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 2px; }
     .panel-actions { display: inline-flex; gap: 8px; }
+    .copy-row { align-items: center; }
+    .copy-row .lbl { min-width: 68px; }
     .panel-actions .btn { padding: 4px 12px; }
     .room-week { display: grid; gap: 3px; margin: 6px 0 2px; }
     .room-week .lane { grid-template-columns: 34px 1fr; }
