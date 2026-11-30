@@ -984,9 +984,12 @@ class TadoHijackScheduleCard extends LitElement {
         ${this._single ? html`<span class="title">${this._config.title ?? "Heating schedule"}</span>` : nothing}
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
-        ${this._single
-          ? nothing
-          : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
+        <span class="head-actions">
+          ${editable ? this._renderPanelToggle(day) : nothing}
+          ${this._single
+            ? nothing
+            : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
+        </span>
       </div>
       <div class="top">
         <div class="top-main">
@@ -1010,9 +1013,6 @@ class TadoHijackScheduleCard extends LitElement {
           <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
             title="Show the room temperature and when the radiator was calling"
             @click=${this._toggleOverlay}>Actual</button>
-          <button class="chip ${this._roomWeek ? "on" : ""}" aria-pressed=${this._roomWeek}
-            title="Show every day of this room's week"
-            @click=${() => (this._roomWeek = !this._roomWeek)}>Week</button>
         </span>
       </div>
       <div class="editor" @pointermove=${this._onDrag} @pointerup=${this._endDrag} @pointercancel=${this._endDrag}>
@@ -1071,7 +1071,6 @@ class TadoHijackScheduleCard extends LitElement {
       ${this._overlay ? this._renderActualKey(zone) : nothing}
       <div class="under">
         ${this._renderWarmKey(zone, day)}
-        ${editable ? this._renderPanelToggle(day) : nothing}
       </div>
       ${this._roomWeek && week ? this._renderRoomWeek(zone, week) : nothing}
       ${editable && this._copyOpen
@@ -1097,6 +1096,9 @@ class TadoHijackScheduleCard extends LitElement {
           ${LAYOUT_LABEL[l]}
         </button>`,
       )}
+      <button class="chip ${this._roomWeek ? "on" : ""}" aria-pressed=${this._roomWeek}
+        title="Show every day of this room's week"
+        @click=${() => (this._roomWeek = !this._roomWeek)}>Whole week</button>
     </div>`;
   }
 
@@ -1304,7 +1306,13 @@ class TadoHijackScheduleCard extends LitElement {
     const rooms = this._zones.filter((z) => z.climate !== zone.climate && z.week);
     const can = week ? this._copyRooms.length > 0 : this._copyDays.length > 0 || this._copyRooms.length > 0;
     return html`<div class="panel">
-      <div class="panel-head">Copy from ${zone.name}</div>
+      <div class="panel-top">
+        <span class="panel-head">Copy from ${zone.name}</span>
+        <span class="panel-actions">
+          <button class="btn" @click=${this._closeCopy}>Cancel</button>
+          <button class="btn primary" ?disabled=${!can} @click=${this._applyCopy}>Copy</button>
+        </span>
+      </div>
       <div class="chips" role="radiogroup" aria-label="What to copy">
         <button role="radio" aria-checked=${!week} class="chip ${!week ? "on" : ""}"
           @click=${() => (this._copyScope = "group")}>${groupLabel(group)}</button>
@@ -1336,10 +1344,6 @@ class TadoHijackScheduleCard extends LitElement {
               (this._copyRooms = this._copyRooms.length === rooms.length ? [] : rooms.map((z) => z.climate))}>
               ${this._copyRooms.length === rooms.length ? "None" : "All rooms"}</button>`
           : nothing}
-      </div>
-      <div class="row">
-        <button class="btn" @click=${this._closeCopy}>Cancel</button>
-        <button class="btn primary" ?disabled=${!can} @click=${this._applyCopy}>Copy</button>
       </div>
     </div>`;
   }
@@ -1584,6 +1588,11 @@ class TadoHijackScheduleCard extends LitElement {
     .temp-entry .unit { font-size: 12px; color: var(--secondary-text-color); padding: 0 2px 0 3px; }
     .under > .panel-toggle { margin-left: auto; }
     .hint-buttons { display: inline-flex; gap: 6px; flex: none; }
+    .head-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+    .inline-head .status { margin-right: auto; }
+    .panel-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 2px; }
+    .panel-actions { display: inline-flex; gap: 8px; }
+    .panel-actions .btn { padding: 4px 12px; }
     .room-week { display: grid; gap: 3px; margin: 6px 0 2px; }
     .room-week .lane { grid-template-columns: 34px 1fr; }
     .layout { align-items: center; }
