@@ -37,3 +37,31 @@ test("toPoints and heatingSpans", () => {
   assert.deepEqual(heatingSpans(pts), [[360, 420, 40]]);
   assert.deepEqual(toPoints([], start, 600, numberState), []);
 });
+
+test("schedule mismatch: matches, early start, overrides and old schedules", async () => {
+  const { scheduleMismatchMinutes, toSetpoints } = await import("./history.ts");
+  const day: [number, number, number | null][] = [[0, 360, null], [360, 480, 18], [480, 870, null], [870, 1140, 18], [1140, 1440, null]];
+  // Ran exactly to the schedule (off shown as "off" state, then 18, ...).
+  const same: [number, number | null][] = [[0, null], [360, 18], [480, null], [870, 18], [1140, null], [1440, null]];
+  assert.equal(scheduleMismatchMinutes(same, day), 0);
+  // Early Start: setpoint 18 from 05:20, ahead of the 06:00 block.
+  const early: [number, number | null][] = [[0, null], [320, 18], [480, null], [870, 18], [1140, null], [1440, null]];
+  assert.equal(scheduleMismatchMinutes(early, day), 0);
+  // A boost to 21 for an hour in the evening block.
+  const boost: [number, number | null][] = [[0, null], [360, 18], [480, null], [870, 18], [960, 21], [1020, 18], [1140, null], [1440, null]];
+  assert.equal(scheduleMismatchMinutes(boost, day), 60);
+  // An older schedule: 19 instead of 18 all evening.
+  const old: [number, number | null][] = [[0, null], [360, 18], [480, null], [870, 19], [1140, null], [1440, null]];
+  assert.equal(scheduleMismatchMinutes(old, day), 270);
+  // Frost protection setpoint during off blocks is fine.
+  const frost: [number, number | null][] = [[0, 5], [360, 18], [480, 5], [870, 18], [1140, 5], [1440, 5]];
+  assert.equal(scheduleMismatchMinutes(frost, day), 0);
+  // Rows: off state, unknown rows skipped, attribute setpoints read.
+  const start = 1_000_000;
+  const pts = toSetpoints([
+    { s: "off", lu: start },
+    { s: "unavailable", lu: start + 100 * 60 },
+    { s: "auto", a: { temperature: 18 }, lu: start + 360 * 60 },
+  ], start, 600);
+  assert.deepEqual(pts, [[0, null], [360, 18], [600, 18]]);
+});

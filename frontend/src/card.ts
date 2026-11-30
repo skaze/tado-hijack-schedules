@@ -39,7 +39,9 @@ import {
   heatingSpans,
   lastDateFor,
   numberState,
+  scheduleMismatchMinutes,
   toPoints,
+  toSetpoints,
   zonedMidnight,
   type HistoryRow,
   type Point,
@@ -76,6 +78,7 @@ interface Actual {
   date: YMD;
   temps: Point[];
   spans: [number, number, number][]; // radiator calling: start, end, power %
+  setpoints: [number, number | null][]; // what the thermostat was set to
   fetched: number; // ms
   error?: string;
 }
@@ -332,10 +335,11 @@ class TadoHijackScheduleCard extends LitElement {
         : toPoints(res[zone.climate] ?? [], start, endMinute, (r) =>
             r.a?.hvac_action === undefined ? null : r.a.hvac_action === "heating" ? 100 : 0,
           );
-      this._actual = { key, date, temps, spans: heatingSpans(power), fetched: Date.now() };
+      const setpoints = toSetpoints(res[zone.climate] ?? [], start, endMinute);
+      this._actual = { key, date, temps, spans: heatingSpans(power), setpoints, fetched: Date.now() };
     } catch (err) {
       this._actual = {
-        key, date, temps: [], spans: [], fetched: Date.now(),
+        key, date, temps: [], spans: [], setpoints: [], fetched: Date.now(),
         error: `Couldn't load history: ${(err as { message?: string })?.message ?? err}`,
       };
     } finally {
@@ -1139,6 +1143,10 @@ class TadoHijackScheduleCard extends LitElement {
           .format(new Date(Date.UTC(a.date.y, a.date.m - 1, a.date.d)))
       : "";
     const calling = mine ? a.spans.reduce((sum, [s, e]) => sum + (e - s), 0) : 0;
+    // Did the room run to something other than the schedule shown (an older
+    // schedule, an override, away or off)? More than half an hour counts.
+    const week = this._week(zone);
+    const off = mine && week ? scheduleMismatchMinutes(a.setpoints, week[this._day]) : 0;
     return html`<div class="actual-key">
       ${!mine
         ? html`<span>Loading history…</span>`
@@ -1146,6 +1154,10 @@ class TadoHijackScheduleCard extends LitElement {
           ? html`<span class="err">${a.error}</span>`
           : html`<span class="key"><i class="k-line"></i>Room temperature</span>
               <span class="key"><i class="k-bar"></i>Radiator calling${calling ? html`, ${fmtDuration(Math.round(calling))} in all` : nothing}</span>
+              ${off > 30
+                ? html`<span class="key stale" title="Tado's setpoint differed from this schedule for ${fmtDuration(Math.round(off))} that day">
+                    <i class="k-warn">!</i>Different settings that day, so the temperatures don't reflect this schedule</span>`
+                : nothing}
               <span class="when">${when}</span>`}
     </div>`;
   }
@@ -1573,6 +1585,11 @@ class TadoHijackScheduleCard extends LitElement {
     .actual-key .when { margin-left: auto; font-variant-numeric: tabular-nums; }
     .actual-key .err { color: var(--error-color, #db4437); }
     .k-line { width: 16px; height: 0; border-top: 2px solid var(--primary-text-color); }
+    .actual-key .stale { color: var(--warning-color, #b26a00); }
+    .k-warn {
+      width: 14px; height: 14px; border-radius: 50%; display: inline-grid; place-items: center; font-style: normal;
+      font-size: 10px; font-weight: 700; color: var(--card-background-color, #fff); background: var(--warning-color, #ffa000);
+    }
     .k-bar { width: 6px; height: 11px; border-radius: 1px; background: var(--state-climate-heat-color, #ff8100); }
     .grab { position: absolute; left: 0; right: 0; top: -5px; height: 12px; cursor: ns-resize; z-index: 1; touch-action: none; }
     .grab::after {
