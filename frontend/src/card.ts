@@ -553,9 +553,10 @@ class TadoHijackScheduleCard extends LitElement {
 
   // ----- actions --------------------------------------------------------------
 
-  private async _save(): Promise<void> {
+  /** Save every room with unsaved changes, or just `only` when given. */
+  private async _save(only?: Zone): Promise<void> {
     if (!this.hass) return;
-    const dirty = this._zones.filter((z) => this._dirty(z));
+    const dirty = (only ? [only] : this._zones).filter((z) => this._dirty(z));
     this._saving = true;
     this._error = null;
     try {
@@ -584,6 +585,14 @@ class TadoHijackScheduleCard extends LitElement {
 
   private _discard(): void {
     this._drafts = {};
+    this._selected = null;
+    this._closeCopy();
+  }
+
+  /** Throw away one room's unsaved changes, leaving the other rooms' alone. */
+  private _discardRoom(zone: Zone): void {
+    const { [zone.climate]: _gone, ...rest } = this._drafts;
+    this._drafts = rest;
     this._selected = null;
     this._closeCopy();
   }
@@ -1107,6 +1116,15 @@ class TadoHijackScheduleCard extends LitElement {
         ${this._single ? html`<span class="title">${this._config.title ?? "Heating schedule"}</span>` : nothing}
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
+        ${this._dirty(zone)
+          ? html`<span class="room-save">
+              <span class="room-unsaved" title=${this._describe(zone, this._changes(zone))}>Unsaved</span>
+              <button class="btn" @click=${(ev: Event) => { ev.stopPropagation(); this._discardRoom(zone); }}>Discard</button>
+              <button class="btn primary" ?disabled=${this._saving}
+                @click=${(ev: Event) => { ev.stopPropagation(); void this._save(zone); }}>
+                ${this._saving ? "Saving…" : "Save"}</button>
+            </span>`
+          : nothing}
         <span class="head-actions">
           <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
             title="Show the room temperature and when the radiator was calling"
@@ -1472,7 +1490,7 @@ class TadoHijackScheduleCard extends LitElement {
       ${dirty.length
         ? html`<div class="row">
             <button class="btn" @click=${this._discard}>Discard</button>
-            <button class="btn primary" ?disabled=${this._saving} @click=${this._save}>
+            <button class="btn primary" ?disabled=${this._saving} @click=${() => this._save()}>
               ${this._saving ? "Saving…" : "Save to Tado"}
             </button>
           </div>`
@@ -1682,6 +1700,10 @@ class TadoHijackScheduleCard extends LitElement {
     .under > .panel-toggle { margin-left: auto; }
     .hint-buttons { display: inline-flex; gap: 6px; flex: none; }
     .head-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+    .room-save { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; margin-right: auto; }
+    .inline-head .status:has(+ .room-save) { margin-right: 0; }
+    .room-save .btn { padding: 4px 12px; }
+    .room-unsaved { font-size: 12px; color: var(--warning-color, #b26a00); cursor: help; }
     .inline-head .status { margin-right: auto; }
     .panel-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 2px; }
     .panel-actions { display: inline-flex; gap: 8px; }
