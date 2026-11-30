@@ -142,6 +142,7 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
         ${this._renderWarmKey(t,r)}
       </div>
     `,p=n&&this._copyOpen?this._renderCopy(t):n&&null!==this._selected&&r[this._selected]?this._renderBlockPanel(t,r,this._selected):V;return W`
+      <div class="panel schedule">
       <div class="inline-head">
         ${this._single?W`<span class="title">${this._config.title??"Heating schedule"}</span>`:V}
         <span class="status ${"in_sync"===t.status?"ok":"error"===t.status||"conflict"===t.status?"err":"busy"}"
@@ -161,7 +162,6 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
           ${this._single?V:W`<button class="btn show-all" @click=${t=>{t.stopPropagation(),this._closeRoom()}}>Close</button>`}
         </span>
       </div>
-      <div class="panel schedule">
       <div class="top">
         <div class="top-main">
           ${this._renderLayout(t,l,n)}
@@ -255,17 +255,17 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
           <button class="btn primary" ?disabled=${!r} @click=${this._applyCopy}>Copy</button>
         </span>
       </div>
-      <div class="chips" role="radiogroup" aria-label="What to copy">
-        <button role="radio" aria-checked=${!i} class="chip ${i?"":"on"}"
-          @click=${()=>this._copyScope="group"}>${xt(e)}</button>
-        <button role="radio" aria-checked=${i} class="chip ${i?"on":""}"
-          @click=${()=>{this._copyScope="week",this._copyDays=[]}}>Week</button>
-      </div>
-      ${!i&&a.length?W`<div class="chips copy-row">
-              <span class="lbl">to</span>
+      <div class="chips copy-row">
+        <span class="copy-scope" role="radiogroup" aria-label="What to copy">
+          <button role="radio" aria-checked=${!i} class="chip ${i?"":"on"}"
+            @click=${()=>this._copyScope="group"}>${xt(e)}</button>
+          <button role="radio" aria-checked=${i} class="chip ${i?"on":""}"
+            @click=${()=>{this._copyScope="week",this._copyDays=[]}}>Week</button>
+        </span>
+        ${!i&&a.length?W`<span class="lbl copy-to">to</span>
               ${a.map(t=>W`<button class="chip ${this._copyDays.includes(t[0])?"on":""}"
-                  @click=${()=>this._copyDays=s(this._copyDays,t[0])}>${xt(t)}</button>`)}
-            </div>`:V}
+                  @click=${()=>this._copyDays=s(this._copyDays,t[0])}>${xt(t)}</button>`)}`:V}
+      </div>
       <div class="chips copy-row" title=${i?"Their whole week and day layout are replaced":""}>
         <span class="lbl">${i?"to":a.length?"and also in":"to"}</span>
         ${o.map(t=>W`<button class="chip ${this._copyRooms.includes(t.climate)?"on":""}"
@@ -429,6 +429,7 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     @media (prefers-reduced-motion: reduce) { .inline { animation: none; } }
     .panel.schedule { margin-top: 6px; padding: 6px 10px 8px; font-size: inherit; }
     .panel.schedule > .top .chips.layout { margin-top: 2px; }
+    .panel.schedule > .inline-head { padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--divider-color, rgba(127,127,127,.2)); }
     .inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
     .btn.show-all { padding: 4px 12px; }
     .grid.week .axis { padding-left: 52px; }
@@ -496,6 +497,8 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     .panel-actions { display: inline-flex; gap: 8px; }
     .copy-row { align-items: center; }
     .copy-row .lbl { min-width: 68px; }
+    .copy-scope { display: inline-flex; gap: 6px; margin-right: 12px; }
+    .copy-row .lbl.copy-to { min-width: 0; margin: 0 2px 0 4px; }
     .panel-actions .btn { padding: 4px 12px; }
     .room-week { display: grid; gap: 3px; margin: 6px 0 2px; }
     .room-week .lane { grid-template-columns: 56px 1fr; }
