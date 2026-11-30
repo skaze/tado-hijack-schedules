@@ -48,7 +48,7 @@ import {
 } from "./history.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.4.2";
+const VERSION = "0.4.3";
 
 interface Zone {
   climate: string;
@@ -1016,11 +1016,9 @@ class TadoHijackScheduleCard extends LitElement {
     const mixed = !!week && group.some((d) => !daysEqual(week[d], week[this._day]));
     // One day's editor: the bar, times, keys and the Temp/Copy panel.
     const detail = html`
-      <div class="hint-row">
-        ${editable
-          ? html`<div class="hint">Drag a boundary to move it in 15-minute steps. Tap a block to change it.</div>`
-          : html`<div class="hint">${this._isAdmin ? "No schedule yet." : "Read only: an admin can edit."}</div>`}
-      </div>
+      ${editable
+        ? nothing
+        : html`<div class="hint-row"><div class="hint">${this._isAdmin ? "No schedule yet." : "Read only: an admin can edit."}</div></div>`}
       <div class="editor" @pointermove=${this._onDrag} @pointerup=${this._endDrag} @pointercancel=${this._endDrag}>
         ${day.map(
           ([s, e, t], i) => html`<div
@@ -1048,6 +1046,7 @@ class TadoHijackScheduleCard extends LitElement {
                 style="left:${(e / DAY_MINUTES) * 100}%"
                 role="slider"
                 tabindex="0"
+                title="Drag to move this time in 15-minute steps (or use the arrow keys)"
                 aria-label="Change from ${day[i][2] === null ? "off" : `${day[i][2]}°`} to ${day[i + 1][2] === null ? "off" : `${day[i + 1][2]}°`}"
                 aria-valuemin="0"
                 aria-valuemax=${DAY_MINUTES}
