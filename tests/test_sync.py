@@ -413,7 +413,8 @@ async def test_early_start_toggle_and_learning(
     assert early["observed"] == [
         {"date": "2026-11-30", "block": 420, "start": 395, "target": 18.0}
     ]
-    assert (early["rate"], early["samples"]) == (2.4, 1)  # 1 °C in 25 min
+    # 1 °C in 25 min is 2.4 °C/h, blended with the 1.5 default
+    assert (early["rate"], early["samples"]) == (1.77, 1)
 
     # More heating for the same block isn't a second observation.
     freezer.move_to("2026-11-30 06:40:00+00:00")

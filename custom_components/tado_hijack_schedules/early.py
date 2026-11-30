@@ -25,8 +25,8 @@ from .model import Day
 DEFAULT_RATE = 1.5  # °C per hour before anything is learned; errs early
 MIN_RATE, MAX_RATE = 0.3, 6.0
 MAX_LEAD = 180  # minutes; never look further ahead than this
-MIN_LEAD = 5  # shorter leads are noise
-EWMA = 0.3  # weight of a new observation in the learned rate
+MIN_LEAD = 15  # shorter leads are more likely ordinary heating than Early Start
+EWMA = 0.3  # weight of each observation (the first too) in the learned rate
 KEEP_DAYS = 8  # observations older than this are dropped
 
 
@@ -111,9 +111,9 @@ class EarlyStartLog:
         lead = step.start - minute
         rate = observed_rate(step.target, room, lead) if room is not None else None
         if rate is not None:
-            if self.samples:
-                rate = (1 - EWMA) * self.rate + EWMA * rate
-            self.rate = round(rate, 2)
+            # Blend every observation in, starting from the default, so one odd
+            # morning can't swing the estimate to an extreme.
+            self.rate = round((1 - EWMA) * self.rate + EWMA * rate, 2)
             self.samples += 1
         self.prune(day)
 
@@ -136,10 +136,14 @@ class EarlyStartLog:
             return cls()
         try:
             rate = min(MAX_RATE, max(MIN_RATE, float(raw.get("rate", DEFAULT_RATE))))
-            return cls(
-                rate=rate,
-                samples=int(raw.get("samples", 0)),
-                observed=[o for o in raw.get("observed", []) if isinstance(o, dict)],
-            )
-        except (TypeError, ValueError):
+            samples = int(raw.get("samples", 0))
+            entries = [o for o in raw.get("observed", []) if isinstance(o, dict)]
+            # Drop starts recorded under an older, looser rule (too short a lead).
+            kept = [o for o in entries if o["block"] - o["start"] >= MIN_LEAD]
+            dropped = len(entries) - len(kept)
+            if dropped and samples <= dropped:
+                # Everything learned came from starts we no longer trust.
+                rate, samples = DEFAULT_RATE, 0
+            return cls(rate=rate, samples=samples, observed=kept)
+        except (KeyError, TypeError, ValueError):
             return cls()

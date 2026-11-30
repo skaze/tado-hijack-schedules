@@ -40,8 +40,9 @@ def test_no_heating_or_too_far_ahead_is_nothing() -> None:
     assert detect_early_start(DAY, 390, heating=False, room=16.4) is None
     # 10:00: the next step-up (18:30) is more than three hours away.
     assert detect_early_start(DAY, 600, heating=True, room=15.5) is None
-    # 06:58: two minutes is noise.
+    # 06:58 and 06:50: two or ten minutes ahead is more likely ordinary heating.
     assert detect_early_start(DAY, 418, heating=True, room=16.4) is None
+    assert detect_early_start(DAY, 410, heating=True, room=16.4) is None
 
 
 def test_off_block_heating_counts() -> None:
@@ -61,14 +62,36 @@ def test_log_learns_and_forgets() -> None:
     log = EarlyStartLog()
     assert log.rate == DEFAULT_RATE
     monday = date(2026, 11, 30)
-    log.record(monday, StepUp(420, 18, 16), 390, 17.0)  # 1 °C in 30 min
-    assert (log.rate, log.samples) == (2.0, 1)
+    log.record(monday, StepUp(420, 18, 16), 390, 17.0)  # 1 °C in 30 min: 2 °C/h
+    assert (log.rate, log.samples) == (1.65, 1)  # 0.7 * 1.5 + 0.3 * 2.0
     assert log.seen(monday, 420)
     assert not log.seen(monday, 1110)
     log.record(date(2026, 12, 1), StepUp(420, 18, 16), 360, 17.0)  # 1 °C in 1 h
-    assert log.rate == 1.7  # 0.7 * 2.0 + 0.3 * 1.0
+    assert abs(log.rate - 1.455) < 0.006  # 0.7 * 1.65 + 0.3 * 1.0
     log.prune(date(2026, 12, 8))
     assert [o["date"] for o in log.observed] == ["2026-12-01"]
     again = EarlyStartLog.from_json(log.to_json())
     assert again == log
     assert EarlyStartLog.from_json({"rate": "bad"}) == EarlyStartLog()
+
+
+def test_one_morning_cannot_swing_the_rate() -> None:
+    log = EarlyStartLog()
+    log.record(date(2026, 11, 30), StepUp(960, 18, 13), 940, 17.0)  # 20 min: 3 °C/h
+    assert log.rate < 2.0
+
+
+def test_loading_drops_short_leads_and_resets_if_nothing_is_left() -> None:
+    # Living Room as stored by 0.4.0: one 6-minute "start" pushed it to 6 °C/h.
+    stale = {
+        "rate": 6.0,
+        "samples": 1,
+        "observed": [{"date": "2026-11-30", "block": 960, "start": 954, "target": 18}],
+    }
+    assert EarlyStartLog.from_json(stale) == EarlyStartLog()
+    good = {
+        "rate": 1.57,
+        "samples": 1,
+        "observed": [{"date": "2026-11-30", "block": 420, "start": 355, "target": 18}],
+    }
+    assert EarlyStartLog.from_json(good).rate == 1.57
