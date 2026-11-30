@@ -45,6 +45,7 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
       <div data-keep>
         ${this._renderHouseLayout(this._overviewLayout)}
         ${this._weekView?V:this._renderDays(bt(this._overviewLayout))}
+        ${this._weekView?V:this._renderHouseMismatch()}
       </div>
       <div class="grid ${this._weekView?"week":""}">
         <span></span>${this._axis()}<span></span>
@@ -94,7 +95,9 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
           style="left:${t.from/ht*100}%;width:${(t.block-t.from)/ht*100}%;--warm:${Rt(t.target)}"
           title="${t.seen?"Heating came on":"Heating expected from"} ${Mt(t.from)} for ${t.target}° at ${Mt(t.block)}"></div>`)}
       ${this._nowLine(s)}
-    `:I`<div class="seg missing">${t.message??"No schedule"}</div>`}_openRoomOn(t,e,s){s.stopPropagation();const i=!e.includes(this._day);i&&(this._day=e[0]),this._room===t.climate&&i?this._selected=null:this._openRoom(t)}_openRoom(t,e){e?.stopPropagation(),this._room!==t.climate?(this._room=t.climate,this._selected=null,this._active=null,this._closeCopy(),this._scrollToRoom=!0):this._closeRoom()}_closeRoom(){this._room=null,this._selected=null,this._active=null,this._closeCopy()}_cardClick(t){if(!this._room)return;t.composedPath().some(t=>t instanceof HTMLElement&&t.dataset&&"keep"in t.dataset)||this._closeRoom()}_cardKey(t){"Escape"===t.key&&this._room&&!this._drag&&this._closeRoom()}_renderRoom(t){const e=this._week(t),s=this._currentTemp(t),[i,a]=this._scale,o=t=>function(t,e,s){return null===t?14:22+(Math.min(s,Math.max(e,t))-e)/(s-e)*78}(t,i,a),r=e?.[this._day]??[],n=this._isAdmin&&!!e,l=this._layout(t),c=this._group(t),d=!!e&&c.some(t=>!_t(e[t],e[this._day])),h=I`
+    `:I`<div class="seg missing">${t.message??"No schedule"}</div>`}_openRoomOn(t,e,s){s.stopPropagation();const i=!e.includes(this._day);i&&(this._day=e[0]),this._room===t.climate&&i?this._selected=null:this._openRoom(t)}_renderHouseMismatch(){const t=vt(this._overviewLayout,this._day);if(t.length<2)return V;const e=this._visible.filter(e=>{const s=this._week(e);return!!s&&t.some(t=>!_t(s[t],s[this._day]))});if(!e.length)return V;const s=e.map(t=>t.name),i=1===s.length?s[0]:s.length<=3?`${s.slice(0,-1).join(", ")} and ${s[s.length-1]}`:`${s.slice(0,2).join(", ")} and ${s.length-2} more rooms`;return I`<div class="note" title=${s.join(", ")}>
+      ${xt(t)} aren't all the same in ${i}. Showing ${dt[this._day]} for every room.
+    </div>`}_openRoom(t,e){e?.stopPropagation(),this._room!==t.climate?(this._room=t.climate,this._selected=null,this._active=null,this._closeCopy(),this._scrollToRoom=!0):this._closeRoom()}_closeRoom(){this._room=null,this._selected=null,this._active=null,this._closeCopy()}_cardClick(t){if(!this._room)return;t.composedPath().some(t=>t instanceof HTMLElement&&t.dataset&&"keep"in t.dataset)||this._closeRoom()}_cardKey(t){"Escape"===t.key&&this._room&&!this._drag&&this._closeRoom()}_renderRoom(t){const e=this._week(t),s=this._currentTemp(t),[i,a]=this._scale,o=t=>function(t,e,s){return null===t?14:22+(Math.min(s,Math.max(e,t))-e)/(s-e)*78}(t,i,a),r=e?.[this._day]??[],n=this._isAdmin&&!!e,l=this._layout(t),c=this._group(t),d=!!e&&c.some(t=>!_t(e[t],e[this._day])),h=I`
       <div class="hint-row">
         ${n?I`<div class="hint">Drag a boundary to move it in 15-minute steps. Tap a block to change it.</div>`:I`<div class="hint">${this._isAdmin?"No schedule yet.":"Read only: an admin can edit."}</div>`}
         <span class="hint-buttons">

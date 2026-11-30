@@ -817,6 +817,7 @@ class TadoHijackScheduleCard extends LitElement {
       <div data-keep>
         ${this._renderHouseLayout(this._overviewLayout)}
         ${this._weekView ? nothing : this._renderDays(layoutGroups(this._overviewLayout))}
+        ${this._weekView ? nothing : this._renderHouseMismatch()}
       </div>
       <div class="grid ${this._weekView ? "week" : ""}">
         <span></span>${this._axis()}<span></span>
@@ -940,6 +941,30 @@ class TadoHijackScheduleCard extends LitElement {
       return;
     }
     this._openRoom(zone);
+  }
+
+  /**
+   * When the overview's day group covers days that differ for some rooms,
+   * say which rooms, and which day every row is actually showing.
+   */
+  private _renderHouseMismatch(): TemplateResult | typeof nothing {
+    const group = groupOf(this._overviewLayout, this._day);
+    if (group.length < 2) return nothing;
+    const rooms = this._visible.filter((z) => {
+      const week = this._week(z);
+      return !!week && group.some((d) => !daysEqual(week[d], week[this._day]));
+    });
+    if (!rooms.length) return nothing;
+    const names = rooms.map((z) => z.name);
+    const list =
+      names.length === 1
+        ? names[0]
+        : names.length <= 3
+          ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+          : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more rooms`;
+    return html`<div class="note" title=${names.join(", ")}>
+      ${groupLabel(group)} aren't all the same in ${list}. Showing ${DAY_SHORT[this._day]} for every room.
+    </div>`;
   }
 
   private _openRoom(zone: Zone, ev?: Event): void {
