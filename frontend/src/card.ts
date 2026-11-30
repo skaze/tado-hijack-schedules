@@ -996,6 +996,7 @@ class TadoHijackScheduleCard extends LitElement {
           <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
             title="Show the room temperature and when the radiator was calling"
             @click=${this._toggleOverlay}>Actual</button>
+          ${editable ? this._renderPanelToggle(day) : nothing}
         </span>
       </div>
       <div class="editor" @pointermove=${this._onDrag} @pointerup=${this._endDrag} @pointercancel=${this._endDrag}>
@@ -1067,7 +1068,6 @@ class TadoHijackScheduleCard extends LitElement {
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
         <span class="head-actions">
-          ${editable ? this._renderPanelToggle(day) : nothing}
           ${this._single
             ? nothing
             : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
@@ -1235,26 +1235,13 @@ class TadoHijackScheduleCard extends LitElement {
     const base = t ?? 18;
     const lo = zone.min_temp;
     const hi = zone.max_temp;
-    /** A typed temperature: rounded to the half degree and kept in the room's range. */
-    const typed = (ev: Event) => {
-      const input = ev.target as HTMLInputElement;
-      const v = Number(input.value.replace(",", "."));
-      if (input.value.trim() === "" || !Number.isFinite(v)) {
-        input.value = t === null ? "" : String(t);
-        return;
-      }
-      set(Math.min(hi, Math.max(lo, Math.round(v * 2) / 2)));
-    };
     return html`<div class="panel">
       <div class="panel-head">${fmt(s)}–${fmt(e)} · ${t === null ? "off" : `${t} °C`}</div>
       <div class="presets" role="group" aria-label="Temperature">
         <span class="temp-entry">
           <button aria-label="Half a degree cooler" ?disabled=${t !== null && t <= lo}
             @click=${() => set(Math.max(lo, stepTemp(base, -1)))}>−</button>
-          <input type="number" inputmode="decimal" min=${lo} max=${hi} step="0.5" placeholder="off"
-            aria-label="Temperature in °C" .value=${t === null ? "" : String(t)}
-            @change=${typed} @keydown=${(ev: KeyboardEvent) => ev.key === "Enter" && typed(ev)}>
-          <span class="unit">°C</span>
+          <span class="temp-value" aria-live="polite">${t === null ? "Off" : `${t} °C`}</span>
           <button aria-label="Half a degree warmer" ?disabled=${t !== null && t >= hi}
             @click=${() => set(Math.min(hi, stepTemp(base, 1)))}>+</button>
         </span>
@@ -1615,14 +1602,8 @@ class TadoHijackScheduleCard extends LitElement {
     }
     .temp-entry button { border: none; background: none; cursor: pointer; padding: 0 10px; height: 100%; font-size: 15px; color: var(--secondary-text-color); }
     .temp-entry button:disabled { opacity: .35; cursor: default; }
-    .temp-entry input {
-      width: 3.4em; border: none; background: none; text-align: right; font: inherit; font-size: 13px;
-      font-variant-numeric: tabular-nums; color: var(--primary-text-color); padding: 0; -moz-appearance: textfield;
-    }
-    .temp-entry input::-webkit-outer-spin-button, .temp-entry input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-    .temp-entry input:focus { outline: none; }
-    .temp-entry:focus-within { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
-    .temp-entry .unit { font-size: 12px; color: var(--secondary-text-color); padding: 0 2px 0 3px; }
+    .temp-value { min-width: 50px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--primary-text-color); }
+    .temp-entry button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
     .under > .panel-toggle { margin-left: auto; }
     .hint-buttons { display: inline-flex; gap: 6px; flex: none; }
     .head-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
