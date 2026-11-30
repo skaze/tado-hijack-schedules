@@ -1156,10 +1156,9 @@ class TadoHijackScheduleCard extends LitElement {
           : html`<span class="key"><i class="k-line"></i>Room temperature</span>
               <span class="key"><i class="k-bar"></i>Radiator calling${calling ? html`, ${fmtDuration(Math.round(calling))} in all` : nothing}</span>
               ${off > 30
-                ? html`<span class="key stale" title="Tado's setpoint differed from this schedule for ${fmtDuration(Math.round(off))} that day">
-                    <i class="k-warn">!</i>Different settings that day, so the temperatures don't reflect this schedule</span>`
-                : nothing}
-              <span class="when">${when}</span>`}
+                ? html`<span class="stale" title="Tado's setpoint differed from this schedule for ${fmtDuration(Math.round(off))} that day">
+                    Note: values reflect a previous schedule (${when})</span>`
+                : html`<span class="when">${when}</span>`}`}
     </div>`;
   }
 
@@ -1574,10 +1573,6 @@ class TadoHijackScheduleCard extends LitElement {
     .actual-key .err { color: var(--error-color, #db4437); }
     .k-line { width: 16px; height: 0; border-top: 2px solid var(--primary-text-color); }
     .actual-key .stale { color: var(--warning-color, #b26a00); }
-    .k-warn {
-      width: 14px; height: 14px; border-radius: 50%; display: inline-grid; place-items: center; font-style: normal;
-      font-size: 10px; font-weight: 700; color: var(--card-background-color, #fff); background: var(--warning-color, #ffa000);
-    }
     .k-bar { width: 6px; height: 11px; border-radius: 1px; background: var(--state-climate-heat-color, #ff8100); }
     .grab { position: absolute; left: 0; right: 0; top: -5px; height: 12px; cursor: ns-resize; z-index: 1; touch-action: none; }
     .grab::after {
