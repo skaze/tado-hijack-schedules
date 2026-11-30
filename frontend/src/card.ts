@@ -1121,14 +1121,20 @@ class TadoHijackScheduleCard extends LitElement {
     const a = this._actual;
     if (!a || a.key !== this._actualKey(zone)) return nothing;
     const y = (t: number) => 100 - height(t);
+    const day = this._week(zone)?.[this._day] ?? [];
     const line = a.temps.map(([m, t]) => `${m.toFixed(1)},${y(t).toFixed(2)}`).join(" ");
     return html`<svg class="actual" viewBox="0 0 ${DAY_MINUTES} 100" preserveAspectRatio="none" aria-hidden="true">
-      ${a.spans.map(
-        // Height is the heating power: 100% reaches the top of the editor.
-        ([s, e, p]) => {
-          const h = Math.max(2, Math.min(100, p));
-          return svg`<rect class="calling" x=${s} width=${Math.max(e - s, 2)} y=${100 - h} height=${h}></rect>`;
-        },
+      ${a.spans.flatMap(([s, e, p]) =>
+        // Power as a share of the block it falls in: 100% reaches that block's
+        // top, never above it. A span crossing a block edge is cut there.
+        day
+          .filter(([bs, be]) => be > s && bs < e)
+          .map(([bs, be, t]) => {
+            const x0 = Math.max(s, bs);
+            const x1 = Math.min(e, be);
+            const h = Math.max(1.5, (Math.min(100, p) / 100) * height(t));
+            return svg`<rect class="calling" x=${x0} width=${Math.max(x1 - x0, 2)} y=${100 - h} height=${h}></rect>`;
+          }),
       )}
       ${a.temps.length
         ? svg`<polyline class="trace-halo" points=${line}></polyline><polyline class="trace" points=${line}></polyline>`

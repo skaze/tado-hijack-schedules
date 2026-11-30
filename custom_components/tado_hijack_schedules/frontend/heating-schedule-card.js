@@ -181,9 +181,9 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
       <button class="chip ${this._roomWeek?"on":""}" aria-pressed=${this._roomWeek}
         title="Show every day of this room's week"
         @click=${()=>{this._roomWeek=!this._roomWeek,this._weekOpen=!0}}>Week</button>
-    </div>`}_renderActual(t,e){const s=this._actual;if(!s||s.key!==this._actualKey(t))return V;const i=s.temps.map(([t,s])=>`${t.toFixed(1)},${(t=>100-e(t))(s).toFixed(2)}`).join(" ");return I`<svg class="actual" viewBox="0 0 ${ht} 100" preserveAspectRatio="none" aria-hidden="true">
-      ${s.spans.map(([t,e,s])=>{const i=Math.max(2,Math.min(100,s));return B`<rect class="calling" x=${t} width=${Math.max(e-t,2)} y=${100-i} height=${i}></rect>`})}
-      ${s.temps.length?B`<polyline class="trace-halo" points=${i}></polyline><polyline class="trace" points=${i}></polyline>`:V}
+    </div>`}_renderActual(t,e){const s=this._actual;if(!s||s.key!==this._actualKey(t))return V;const i=this._week(t)?.[this._day]??[],a=s.temps.map(([t,s])=>`${t.toFixed(1)},${(t=>100-e(t))(s).toFixed(2)}`).join(" ");return I`<svg class="actual" viewBox="0 0 ${ht} 100" preserveAspectRatio="none" aria-hidden="true">
+      ${s.spans.flatMap(([t,s,a])=>i.filter(([e,i])=>i>t&&e<s).map(([i,o,r])=>{const n=Math.max(t,i),l=Math.min(s,o),c=Math.max(1.5,Math.min(100,a)/100*e(r));return B`<rect class="calling" x=${n} width=${Math.max(l-n,2)} y=${100-c} height=${c}></rect>`}))}
+      ${s.temps.length?B`<polyline class="trace-halo" points=${a}></polyline><polyline class="trace" points=${a}></polyline>`:V}
     </svg>`}_renderActualKey(t){const e=this._actual,s=e&&e.key===this._actualKey(t),i=s?new Intl.DateTimeFormat(void 0,{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(Date.UTC(e.date.y,e.date.m-1,e.date.d))):"",a=s?e.spans.reduce((t,[e,s])=>t+(s-e),0):0,o=this._week(t),r=s&&o?function(t,e){const s=(t,e)=>null===e?null===t||t<=5:null!==t&&Math.abs(t-e)<.25;let i=0;for(let a=0;a<t.length-1;a++){const[o,r]=t[a],n=t[a+1][0];e.forEach(([t,a,l],c)=>{const d=Math.max(o,t),h=Math.min(n,a);if(h<=d||s(r,l))return;const p=e[c+1];p&&s(r,p[2])||(i+=h-d)})}return i}(e.setpoints,o[this._day]):0;return I`<div class="actual-key">
       ${s?e.error?I`<span class="err">${e.error}</span>`:I`<span class="key"><i class="k-line"></i>Room temperature</span>
               <span class="key"><i class="k-bar"></i>Radiator calling${a?I`, ${Tt(Math.round(a))} in all`:V}</span>
