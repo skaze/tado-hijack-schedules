@@ -767,7 +767,8 @@ class TadoHijackScheduleCard extends LitElement {
   /** Day tabs: one per day, or one per group of a room's layout. */
   private _renderDays(groups: DayName[][] = DAYS.map((d) => [d])): TemplateResult {
     const today = this.hass ? nowIn(this.hass.config.time_zone).day : null;
-    return html`<div class="chips" role="tablist">
+    return html`<div class="chips days-row" role="tablist" aria-label="Days">
+      <span class="lbl">Days</span>
       ${groups.map((g) => {
         const on = g.includes(this._day);
         return html`<button
@@ -884,7 +885,7 @@ class TadoHijackScheduleCard extends LitElement {
   private _renderHouseLayout(current: Layout): TemplateResult {
     const week = this._weekView;
     return html`<div class="chips layout" role="radiogroup" aria-label="Overview days">
-      <span class="lbl">Days</span>
+      <span class="lbl">Select</span>
       ${LAYOUTS.map(
         (l) => html`<button role="radio" aria-checked=${!week && l === current} class="chip ${!week && l === current ? "on" : ""}"
           title=${l === "seven_day" ? "Show each day" : `Show ${LAYOUT_LABEL[l]} as groups`}
@@ -1093,7 +1094,7 @@ class TadoHijackScheduleCard extends LitElement {
 
   private _renderLayout(zone: Zone, layout: Layout, editable: boolean): TemplateResult {
     return html`<div class="chips layout" role="radiogroup" aria-label="Day layout">
-      <span class="lbl">Days</span>
+      <span class="lbl">Select</span>
       ${LAYOUTS.map(
         (l) => html`<button
           role="radio"
@@ -1618,6 +1619,9 @@ class TadoHijackScheduleCard extends LitElement {
     .week-detail { margin: 6px 0 10px 40px; min-width: 0; }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
+    /* "Select" and "Days" share a width so their chips line up */
+    .layout .lbl, .days-row .lbl { min-width: 40px; }
+    .days-row { align-items: center; }
     .under { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .under > .actual-key { margin: 0; }
     .under > .row { margin: 0 0 0 auto; }
