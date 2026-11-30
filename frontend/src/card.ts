@@ -196,6 +196,7 @@ class TadoHijackScheduleCard extends LitElement {
     _active: { state: true },
     _editorWidth: { state: true },
     _presets: { state: true },
+    _layoutNow: { state: true },
     _overlay: { state: true },
     _houseLayout: { state: true },
     _weekView: { state: true },
@@ -224,6 +225,8 @@ class TadoHijackScheduleCard extends LitElement {
   /** Block whose top edge is being dragged to change its temperature. */
   private _tempDrag: { index: number; el: HTMLElement } | null = null;
   private _presets: Preset[] = DEFAULT_PRESETS;
+  /** Day groupings chosen here, shown at once while the server catches up. */
+  private _layoutNow: Record<string, Layout> = {};
   /** Boundary being dragged or keyboard-focused: shows the live time readout. */
   private _active: number | null = null;
   private _editorWidth = 0;
@@ -422,7 +425,9 @@ class TadoHijackScheduleCard extends LitElement {
   }
 
   private _layout(zone: Zone): Layout {
-    return this._drafts[zone.climate]?.layout ?? zone.layout ?? "seven_day";
+    return (
+      this._drafts[zone.climate]?.layout ?? this._layoutNow[zone.climate] ?? zone.layout ?? "seven_day"
+    );
   }
 
   /**
@@ -514,8 +519,20 @@ class TadoHijackScheduleCard extends LitElement {
    */
   private _setLayout(zone: Zone, layout: Layout): void {
     if (!this._week(zone)) return;
-    this._patch(zone.climate, { layout });
+    // A viewing preference, not a heating change: it takes effect at once and
+    // is remembered for the room straight away, with nothing to save.
+    this._layoutNow = { ...this._layoutNow, [zone.climate]: layout };
+    const draft = this._drafts[zone.climate];
+    if (draft?.layout !== undefined) {
+      const { layout: _old, ...rest } = draft;
+      this._drafts = { ...this._drafts, [zone.climate]: rest };
+    }
     this._selected = null;
+    if (this._isAdmin && this.hass) {
+      this.hass
+        .callWS({ type: `${DOMAIN}/save`, climate: zone.climate, layout })
+        .catch((err) => (this._error = `Couldn't remember the day grouping: ${(err as { message?: string })?.message ?? err}`));
+    }
   }
 
   private _setAway(zone: Zone, value: number): void {
