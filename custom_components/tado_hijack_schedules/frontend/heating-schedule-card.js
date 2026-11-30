@@ -385,7 +385,9 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     .dim.tiny::before, .dim.tiny .ah { opacity: .35; }
     .dim span { position: relative; z-index: 1; padding: 0 4px; background: var(--card-background-color, #fff); color: var(--primary-text-color); font-size: 11px; }
     /* inside the tinted panel, label patches match the wash near the bottom */
-    .inline .dim span { background: var(--wash); }
+    /* panels inside the tinted room box are solid card colour, so they read as layers */
+    .inline .panel { background: var(--card-background-color, #fff); }
+    .inline .dim span { background: var(--card-background-color, #fff); }
     .dim.sel { color: var(--primary-color); }
     .dim.sel span { color: var(--primary-color); font-weight: 600; }
     /* Early Start warm-up wedges: stripes in the coming block's colour */
@@ -410,8 +412,8 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
       grid-column: 1 / -1; margin: -4px -10px 8px; padding: 4px 10px 10px; border-radius: 10px;
       /* a soft wash of the theme's accent, so the open room reads as part of its
          blue-outlined row; mixed from theme colours so it works light and dark */
-      --wash: color-mix(in srgb, var(--primary-color, #03a9f4) 3%, var(--card-background-color, #fff));
-      border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 28%, transparent);
+      --wash: color-mix(in srgb, var(--primary-color, #03a9f4) 11%, var(--card-background-color, #fff));
+      border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 32%, transparent);
       background: var(--wash);
       animation: inline-in .16s ease-out; min-width: 0;
     }
