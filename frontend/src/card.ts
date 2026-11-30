@@ -826,13 +826,13 @@ class TadoHijackScheduleCard extends LitElement {
           const temp = this._currentTemp(zone);
           const dirty = this._dirty(zone);
           const open = this._room === zone.climate;
-          return html`
+          const row = html`
             <button class="name ${open ? "open" : ""}" aria-expanded=${open}
               @click=${(ev: Event) => this._openRoom(zone, ev)}>
               ${zone.name}${dirty ? html`<span class="dot" title="Unsaved"></span>` : nothing}
             </button>
             ${this._weekView
-              ? html`<div class="lanes ${open ? "open" : ""}">
+              ? html`<div class="lanes">
                   ${layoutGroups(this._layout(zone)).map(
                     (g) => html`<div class="lane ${open && g.includes(this._day) ? "on" : ""}"
                       title="${zone.name}, ${groupLabel(g)}"
@@ -842,18 +842,20 @@ class TadoHijackScheduleCard extends LitElement {
                     </div>`,
                   )}
                 </div>`
-              : html`<div class="bar ${open ? "open" : ""}" @click=${(ev: Event) => this._openRoom(zone, ev)}>
+              : html`<div class="bar" @click=${(ev: Event) => this._openRoom(zone, ev)}>
                   ${this._barContents(zone, week, [this._day])}
                 </div>`}
             <span class="cur ${zone.status === "in_sync" ? "" : "warn"}" title=${zone.message ?? ""}>
               ${zone.status !== "in_sync" ? "!" : temp !== null ? `${temp.toFixed(1)}°` : ""}
             </span>
-            ${open
-              ? html`<div class="inline" data-keep role="region" aria-label="${zone.name} schedule">
-                  ${this._renderRoom(zone)}
-                </div>`
-              : nothing}
           `;
+          // The open room's box takes in its own summary row as its first line.
+          return open
+            ? html`<div class="inline" data-keep role="region" aria-label="${zone.name} schedule">
+                <div class="inline-row ${this._weekView ? "week" : ""}">${row}</div>
+                ${this._renderRoom(zone)}
+              </div>`
+            : row;
         })}
       </div>
       <div class="legend">
@@ -1018,12 +1020,6 @@ class TadoHijackScheduleCard extends LitElement {
         ${editable
           ? html`<div class="hint">Drag a boundary to move it in 15-minute steps. Tap a block to change it.</div>`
           : html`<div class="hint">${this._isAdmin ? "No schedule yet." : "Read only: an admin can edit."}</div>`}
-        <span class="hint-buttons">
-          <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
-            title="Show the room temperature and when the radiator was calling"
-            @click=${this._toggleOverlay}>Actual</button>
-          ${editable ? this._renderPanelToggle(day) : nothing}
-        </span>
       </div>
       <div class="editor" @pointermove=${this._onDrag} @pointerup=${this._endDrag} @pointercancel=${this._endDrag}>
         ${day.map(
@@ -1094,6 +1090,10 @@ class TadoHijackScheduleCard extends LitElement {
         <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
         <span class="head-actions">
+          <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
+            title="Show the room temperature and when the radiator was calling"
+            @click=${this._toggleOverlay}>Actual</button>
+          ${editable ? this._renderPanelToggle(day) : nothing}
           ${this._single
             ? nothing
             : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
@@ -1585,7 +1585,7 @@ class TadoHijackScheduleCard extends LitElement {
     .sw.est { opacity: .6; border-left: 1.5px dashed var(--warm); }
     .sw.seen { border-left: 2px solid var(--primary-text-color); }
     .inline {
-      grid-column: 1 / -1; margin: 0 0 8px; padding: 8px 12px 10px; border-radius: 10px;
+      grid-column: 1 / -1; margin: -4px -10px 8px; padding: 4px 10px 10px; border-radius: 10px;
       /* a soft wash of the theme's accent, so the open room reads as part of its
          blue-outlined row; mixed from theme colours so it works light and dark */
       --wash: color-mix(in srgb, var(--primary-color, #03a9f4) 3%, var(--card-background-color, #fff));
@@ -1593,6 +1593,12 @@ class TadoHijackScheduleCard extends LitElement {
       background: var(--wash);
       animation: inline-in .16s ease-out; min-width: 0;
     }
+    /* the open room's summary row, inside its box, on the same columns as the rest */
+    .inline-row {
+      display: grid; grid-template-columns: minmax(64px, 26%) minmax(0, 1fr) 34px; gap: 5px 6px;
+      align-items: center; margin-bottom: 6px;
+    }
+    .inline-row .name { color: var(--primary-text-color); font-weight: 500; }
     @keyframes inline-in { from { opacity: 0; transform: translateY(-4px); } }
     @media (prefers-reduced-motion: reduce) { .inline { animation: none; } }
     .inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
