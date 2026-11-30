@@ -1113,22 +1113,23 @@ class TadoHijackScheduleCard extends LitElement {
       <div class="panel schedule">
       <div class="inline-head">
         ${this._single ? html`<span class="title">${this._config.title ?? "Heating schedule"}</span>` : nothing}
-        <span class="status ${zone.status === "in_sync" ? "ok" : zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
-          title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
-        ${this._dirty(zone)
-          ? html`<span class="room-save">
-              <span class="room-unsaved" title=${this._describe(zone, this._changes(zone))}>Unsaved</span>
-              <button class="btn" @click=${(ev: Event) => { ev.stopPropagation(); this._discardRoom(zone); }}>Discard</button>
-              <button class="btn primary" ?disabled=${this._saving}
-                @click=${(ev: Event) => { ev.stopPropagation(); void this._save(zone); }}>
-                ${this._saving ? "Saving…" : "Save"}</button>
-            </span>`
-          : nothing}
+        ${zone.status === "in_sync"
+          ? html`<span class="status"></span>`
+          : html`<span class="status ${zone.status === "error" || zone.status === "conflict" ? "err" : "busy"}"
+              title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>`}
         <span class="head-actions">
           <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
             title="Show the room temperature and when the radiator was calling"
             @click=${this._toggleOverlay}>Actual</button>
           ${editable ? this._renderPanelToggle(day) : nothing}
+          ${this._dirty(zone)
+            ? html`<span class="room-save">
+                <button class="btn" @click=${(ev: Event) => { ev.stopPropagation(); this._discardRoom(zone); }}>Discard</button>
+                <button class="btn primary" ?disabled=${this._saving} title="Save: ${this._describe(zone, this._changes(zone))}"
+                  @click=${(ev: Event) => { ev.stopPropagation(); void this._save(zone); }}>
+                  ${this._saving ? "Saving…" : "Save"}</button>
+              </span>`
+            : nothing}
           ${this._single
             ? nothing
             : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
@@ -1698,8 +1699,7 @@ class TadoHijackScheduleCard extends LitElement {
     .under > .panel-toggle { margin-left: auto; }
     .hint-buttons { display: inline-flex; gap: 6px; flex: none; }
     .head-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
-    .room-save { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; margin-right: auto; }
-    .inline-head .status:has(+ .room-save) { margin-right: 0; }
+    .room-save { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; }
     .room-save .btn { padding: 4px 12px; }
     .room-unsaved { font-size: 12px; color: var(--warning-color, #b26a00); cursor: help; }
     .inline-head .status { margin-right: auto; }
