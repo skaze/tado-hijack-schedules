@@ -33,7 +33,7 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
           role="tab"
           aria-selected=${s}
           class="chip ${s?"on":""} ${e&&t.includes(e)?"today":""}"
-          @click=${()=>{s||(this._day=t[0]),this._selected=null}}
+          @click=${()=>{s||(this._day=t[0]),this._openTempForDay()}}
         >
           ${xt(t)}
         </button>`})}
@@ -238,13 +238,13 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     </div>`}_renderRoomWeek(t,e,s){const i=this._group(t);return I`<div class="room-week" role="group" aria-label="${t.name} week">
       ${ct.map(a=>{const o=this._weekOpen&&a===this._day;return I`<div class="lane ${i.includes(a)?"on":""} ${o?"open":""}" title="${dt[a]}"
             aria-expanded=${o}
-            @click=${()=>{o?this._weekOpen=!1:(this._day=a,this._weekOpen=!0),this._selected=null}}>
+            @click=${()=>{o?(this._weekOpen=!1,this._selected=null):(this._day=a,this._weekOpen=!0,this._openTempForDay())}}>
             <span class="lane-day">${dt[a]}</span>
             <div class="bar mini">${this._barContents(t,e,[a],!0)}</div>
           </div>
           ${o?I`<div class="week-detail">${s}</div>`:V}`})}
-    </div>`}_renderPanelToggle(t){const e=!this._copyOpen&&null!==this._selected,s=this._copyOpen;return I`<span class="toggle panel-toggle" role="group" aria-label="Panel">
-      <button class=${e?"on":""} aria-pressed=${e} @click=${()=>{if(e)return void(this._selected=null);this._closeCopy();const s=this.hass?qt(this.hass.config.time_zone):null,i=s&&s.day===this._day?t.findIndex(([t,e])=>t<=s.minute&&s.minute<e):0;this._selected=Math.max(0,i)}}>Temp</button>
+    </div>`}_defaultBlock(t){const e=this.hass?qt(this.hass.config.time_zone):null;if(e&&e.day===this._day){const s=t.findIndex(([t,s])=>t<=e.minute&&e.minute<s);if(s>=0)return s}return Math.max(0,t.findIndex(([,,t])=>null!==t))}_openTempForDay(){const t=this._room?this._zone(this._room):void 0,e=t&&this._week(t)?.[this._day];this._closeCopy(),this._selected=t&&e&&this._isAdmin?this._defaultBlock(e):null}_renderPanelToggle(t){const e=!this._copyOpen&&null!==this._selected,s=this._copyOpen;return I`<span class="toggle panel-toggle" role="group" aria-label="Panel">
+      <button class=${e?"on":""} aria-pressed=${e} @click=${()=>{e?this._selected=null:(this._closeCopy(),this._selected=this._defaultBlock(t))}}>Temp</button>
       <button class=${s?"on":""} aria-pressed=${s} @click=${()=>{s?this._closeCopy():(this._selected=null,this._copyOpen=!0)}}>Copy</button>
     </span>`}_renderCopy(t){const e=this._group(t);if(!this._copyOpen)return I``;const s=(t,e)=>t.includes(e)?t.filter(t=>t!==e):[...t,e],i="week"===this._copyScope,a=bt(this._layout(t)).filter(t=>!t.includes(this._day)),o=this._zones.filter(e=>e.climate!==t.climate&&e.week),r=i?this._copyRooms.length>0:this._copyDays.length>0||this._copyRooms.length>0;return I`<div class="panel">
       <div class="panel-top">

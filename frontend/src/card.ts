@@ -777,7 +777,7 @@ class TadoHijackScheduleCard extends LitElement {
           class="chip ${on ? "on" : ""} ${today && g.includes(today) ? "today" : ""}"
           @click=${() => {
             if (!on) this._day = g[0];
-            this._selected = null;
+            this._openTempForDay();
           }}
         >
           ${groupLabel(g)}
@@ -1307,11 +1307,12 @@ class TadoHijackScheduleCard extends LitElement {
             @click=${() => {
               if (open) {
                 this._weekOpen = false;
+                this._selected = null;
               } else {
                 this._day = d;
                 this._weekOpen = true;
+                this._openTempForDay();
               }
-              this._selected = null;
             }}>
             <span class="lane-day">${DAY_SHORT[d]}</span>
             <div class="bar mini">${this._barContents(zone, week, [d], true)}</div>
@@ -1319,6 +1320,27 @@ class TadoHijackScheduleCard extends LitElement {
           ${open ? html`<div class="week-detail">${detail}</div>` : nothing}`;
       })}
     </div>`;
+  }
+
+  /**
+   * The block the Temp panel starts on for the selected day: the one running
+   * now when it's today, else the first block that heats, else the first.
+   */
+  private _defaultBlock(day: Block[]): number {
+    const now = this.hass ? nowIn(this.hass.config.time_zone) : null;
+    if (now && now.day === this._day) {
+      const i = day.findIndex(([s, e]) => s <= now.minute && now.minute < e);
+      if (i >= 0) return i;
+    }
+    return Math.max(0, day.findIndex(([, , t]) => t !== null));
+  }
+
+  /** After a day is picked in a room: open its Temp panel ready to edit. */
+  private _openTempForDay(): void {
+    const zone = this._room ? this._zone(this._room) : undefined;
+    const day = zone && this._week(zone)?.[this._day];
+    this._closeCopy();
+    this._selected = zone && day && this._isAdmin ? this._defaultBlock(day) : null;
   }
 
   /** Temp | Copy: which panel shows under the bar; pressing the open one closes it. */
@@ -1331,10 +1353,7 @@ class TadoHijackScheduleCard extends LitElement {
         return;
       }
       this._closeCopy();
-      // Start on the block running now when viewing today, else the first block.
-      const now = this.hass ? nowIn(this.hass.config.time_zone) : null;
-      const i = now && now.day === this._day ? day.findIndex(([s, e]) => s <= now.minute && now.minute < e) : 0;
-      this._selected = Math.max(0, i);
+      this._selected = this._defaultBlock(day);
     };
     const openCopy = () => {
       if (copy) {
