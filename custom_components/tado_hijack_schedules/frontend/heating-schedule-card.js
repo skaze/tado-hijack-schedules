@@ -81,7 +81,7 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
           @click=${()=>{this._setWeekView(!1),this._setHouseLayout(s)}}>${gt[s]}</button>`)}
       <button role="radio" aria-checked=${e} class="chip ${e?"on":""}"
         title="Every room with each of its own day groups at once"
-        @click=${()=>this._setWeekView(!e)}>Whole week</button>
+        @click=${()=>this._setWeekView(!e)}>Week</button>
     </div>`}_setWeekView(t){this._weekView=t;try{localStorage.setItem(Ft,t?"1":"0")}catch{}}_barContents(t,e,s,i=this._weekView){const a=s.includes(this._day)?this._day:s[0];return e?I`
       ${e[a].map(([t,e,s])=>I`<div
           class="seg ${null===s?"off":""}"
@@ -180,7 +180,7 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
         </button>`)}
       <button class="chip ${this._roomWeek?"on":""}" aria-pressed=${this._roomWeek}
         title="Show every day of this room's week"
-        @click=${()=>{this._roomWeek=!this._roomWeek,this._weekOpen=!0}}>Whole week</button>
+        @click=${()=>{this._roomWeek=!this._roomWeek,this._weekOpen=!0}}>Week</button>
     </div>`}_renderActual(t,e){const s=this._actual;if(!s||s.key!==this._actualKey(t))return V;const i=s.temps.map(([t,s])=>`${t.toFixed(1)},${(t=>100-e(t))(s).toFixed(2)}`).join(" ");return I`<svg class="actual" viewBox="0 0 ${ht} 100" preserveAspectRatio="none" aria-hidden="true">
       ${s.spans.map(([t,e,s])=>{const i=Math.max(2,Math.min(100,s));return B`<rect class="calling" x=${t} width=${Math.max(e-t,2)} y=${100-i} height=${i}></rect>`})}
       ${s.temps.length?B`<polyline class="trace-halo" points=${i}></polyline><polyline class="trace" points=${i}></polyline>`:V}
@@ -256,7 +256,7 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
         <button role="radio" aria-checked=${!i} class="chip ${i?"":"on"}"
           @click=${()=>this._copyScope="group"}>${xt(e)}</button>
         <button role="radio" aria-checked=${i} class="chip ${i?"on":""}"
-          @click=${()=>{this._copyScope="week",this._copyDays=[]}}>Whole week</button>
+          @click=${()=>{this._copyScope="week",this._copyDays=[]}}>Week</button>
       </div>
       ${!i&&a.length?I`<div class="panel-head">to</div>
             <div class="chips">
@@ -516,4 +516,4 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     .stepper button { font-size: 16px; line-height: 1; padding: 4px 11px; }
     .toggle button:disabled, .stepper button:disabled { opacity: .4; cursor: default; }
     .toggle button:focus-visible, .stepper button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  `,customElements.get("tado-hijack-schedule-card")||(customElements.define("tado-hijack-schedule-card",Gt),window.customCards??=[],window.customCards.push({type:"tado-hijack-schedule-card",name:"Tado Hijack schedule",description:"View and edit Tado heating schedules for every room.",preview:!1}),console.info("%c tado-hijack-schedule-card 0.4.1 ","background:#185FA5;color:#fff"));
+  `,customElements.get("tado-hijack-schedule-card")||(customElements.define("tado-hijack-schedule-card",Gt),window.customCards??=[],window.customCards.push({type:"tado-hijack-schedule-card",name:"Tado Hijack schedule",description:"View and edit Tado heating schedules for every room.",preview:!1}),console.info("%c tado-hijack-schedule-card 0.4.2 ","background:#185FA5;color:#fff"));

@@ -49,7 +49,7 @@ import {
 } from "./history.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.4.1";
+const VERSION = "0.4.2";
 
 interface Zone {
   climate: string;
@@ -893,7 +893,7 @@ class TadoHijackScheduleCard extends LitElement {
       )}
       <button role="radio" aria-checked=${week} class="chip ${week ? "on" : ""}"
         title="Every room with each of its own day groups at once"
-        @click=${() => this._setWeekView(!week)}>Whole week</button>
+        @click=${() => this._setWeekView(!week)}>Week</button>
     </div>`;
   }
 
@@ -1112,7 +1112,7 @@ class TadoHijackScheduleCard extends LitElement {
         @click=${() => {
           this._roomWeek = !this._roomWeek;
           this._weekOpen = true;
-        }}>Whole week</button>
+        }}>Week</button>
     </div>`;
   }
 
@@ -1343,7 +1343,7 @@ class TadoHijackScheduleCard extends LitElement {
           @click=${() => {
             this._copyScope = "week";
             this._copyDays = [];
-          }}>Whole week</button>
+          }}>Week</button>
       </div>
       ${!week && others.length
         ? html`<div class="panel-head">to</div>
