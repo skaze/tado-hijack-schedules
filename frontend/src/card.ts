@@ -6,7 +6,6 @@ import {
   DAY_SHORT,
   LAYOUTS,
   LAYOUT_LABEL,
-  applyLayout,
   bestLayout,
   changedDays,
   cloneWeek,
@@ -508,13 +507,14 @@ class TadoHijackScheduleCard extends LitElement {
     this._patch(zone.climate, { week: setDays(week, this._group(zone), blocks) });
   }
 
-  /** Switch layout. Going coarser makes each group follow the selected day. */
+  /**
+   * Switch the room's editing grouping. This never changes the schedule: if
+   * the days in a group differ, the editor says so, and only an edit made
+   * afterwards applies to the whole group.
+   */
   private _setLayout(zone: Zone, layout: Layout): void {
-    const week = this._week(zone);
-    if (!week) return;
-    const patch: Draft = { layout };
-    if (!layoutFits(week, layout)) patch.week = applyLayout(week, layout, this._day);
-    this._patch(zone.climate, patch);
+    if (!this._week(zone)) return;
+    this._patch(zone.climate, { layout });
     this._selected = null;
   }
 
