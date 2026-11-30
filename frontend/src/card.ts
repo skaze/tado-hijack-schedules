@@ -197,6 +197,7 @@ class TadoHijackScheduleCard extends LitElement {
     _overlay: { state: true },
     _houseLayout: { state: true },
     _weekView: { state: true },
+    _roomWeek: { state: true },
     _actual: { state: true },
   };
 
@@ -241,6 +242,8 @@ class TadoHijackScheduleCard extends LitElement {
       return false;
     }
   })();
+  /** Room editor's Week strip: each of the seven days as a lane. */
+  private _roomWeek = false;
   /** Overview day grouping chosen in this browser; null follows the rooms. */
   private _houseLayout: Layout | null = (() => {
     try {
@@ -622,6 +625,7 @@ class TadoHijackScheduleCard extends LitElement {
     ev.stopPropagation();
     const el = (ev.currentTarget as HTMLElement).closest(".editor") as HTMLElement;
     this._tempDrag = { index, el };
+    this._closeCopy();
     this._selected = index;
     (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
   }
@@ -896,10 +900,9 @@ class TadoHijackScheduleCard extends LitElement {
 
   /** Open a room's editor inline under its row; tapping the open row closes it. */
   /** One day's blocks, warm-ups and now line inside an overview bar. */
-  private _barContents(zone: Zone, week: Week | null, days: DayName[]): TemplateResult {
+  private _barContents(zone: Zone, week: Week | null, days: DayName[], mini = this._weekView): TemplateResult {
     const day = days.includes(this._day) ? this._day : days[0];
     if (!week) return html`<div class="seg missing">${zone.message ?? "No schedule"}</div>`;
-    const mini = this._weekView;
     return html`
       ${week[day].map(
         ([s, e, t]) => html`<div
@@ -983,7 +986,7 @@ class TadoHijackScheduleCard extends LitElement {
           title=${zone.message ?? ""}>${STATUS_LABEL[zone.status] ?? zone.status}</span>
         ${this._single
           ? nothing
-          : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Show all</button>`}
+          : html`<button class="btn show-all" @click=${(ev: Event) => { ev.stopPropagation(); this._closeRoom(); }}>Close</button>`}
       </div>
       <div class="top">
         <div class="top-main">
@@ -1003,16 +1006,25 @@ class TadoHijackScheduleCard extends LitElement {
         ${editable
           ? html`<div class="hint">Drag a boundary to move it in 15-minute steps. Tap a block to change it.</div>`
           : html`<div class="hint">${this._isAdmin ? "No schedule yet." : "Read only: an admin can edit."}</div>`}
-        <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
-          title="Show the room temperature and when the radiator was calling"
-          @click=${this._toggleOverlay}>Actual</button>
+        <span class="hint-buttons">
+          <button class="chip ${this._overlay ? "on" : ""}" aria-pressed=${this._overlay}
+            title="Show the room temperature and when the radiator was calling"
+            @click=${this._toggleOverlay}>Actual</button>
+          <button class="chip ${this._roomWeek ? "on" : ""}" aria-pressed=${this._roomWeek}
+            title="Show every day of this room's week"
+            @click=${() => (this._roomWeek = !this._roomWeek)}>Week</button>
+        </span>
       </div>
       <div class="editor" @pointermove=${this._onDrag} @pointerup=${this._endDrag} @pointercancel=${this._endDrag}>
         ${day.map(
           ([s, e, t], i) => html`<div
             class="blk ${i === this._selected ? "sel" : ""} ${t === null ? "off" : ""} ${this._tempDrag?.index === i ? "lifting" : ""}"
             style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;height:${height(t)}%;background:${tempColour(t)}"
-            @click=${() => editable && (this._selected = i === this._selected ? null : i)}
+            @click=${() => {
+              if (!editable) return;
+              this._closeCopy();
+              this._selected = i === this._selected ? null : i;
+            }}
             title="${fmt(s)}–${fmt(e)}"
           >
             ${editable
@@ -1059,12 +1071,14 @@ class TadoHijackScheduleCard extends LitElement {
       ${this._overlay ? this._renderActualKey(zone) : nothing}
       <div class="under">
         ${this._renderWarmKey(zone, day)}
-        ${editable && !this._copyOpen ? this._renderCopy(zone) : nothing}
+        ${editable ? this._renderPanelToggle(day) : nothing}
       </div>
-      ${editable && this._selected !== null && day[this._selected]
-        ? this._renderBlockPanel(zone, day, this._selected)
-        : nothing}
-      ${editable && this._copyOpen ? this._renderCopy(zone) : nothing}
+      ${this._roomWeek && week ? this._renderRoomWeek(zone, week) : nothing}
+      ${editable && this._copyOpen
+        ? this._renderCopy(zone)
+        : editable && this._selected !== null && day[this._selected]
+          ? this._renderBlockPanel(zone, day, this._selected)
+          : nothing}
     `;
   }
 
@@ -1193,15 +1207,31 @@ class TadoHijackScheduleCard extends LitElement {
     // Equal neighbours stay separate while editing; saving normalises them.
     const set = (v: number | null) => this._editGroup(zone, setTemp(day, i, v));
     const base = t ?? 18;
-    // Slider covers the bar scale, widened to take in every preset.
-    const temps = this._presets.map((p) => p.temperature).filter((v): v is number => v !== null);
-    const [smin, smax] = this._scale;
-    const lo = Math.min(smin, ...temps);
-    const hi = Math.max(smax, ...temps);
-    const ramp = [lo, (lo + hi) / 2, hi].map((v) => tempColour(v)).join(", ");
+    const lo = zone.min_temp;
+    const hi = zone.max_temp;
+    /** A typed temperature: rounded to the half degree and kept in the room's range. */
+    const typed = (ev: Event) => {
+      const input = ev.target as HTMLInputElement;
+      const v = Number(input.value.replace(",", "."));
+      if (input.value.trim() === "" || !Number.isFinite(v)) {
+        input.value = t === null ? "" : String(t);
+        return;
+      }
+      set(Math.min(hi, Math.max(lo, Math.round(v * 2) / 2)));
+    };
     return html`<div class="panel">
       <div class="panel-head">${fmt(s)}–${fmt(e)} · ${t === null ? "off" : `${t} °C`}</div>
-      <div class="presets" role="group" aria-label="Presets">
+      <div class="presets" role="group" aria-label="Temperature">
+        <span class="temp-entry">
+          <button aria-label="Half a degree cooler" ?disabled=${t !== null && t <= lo}
+            @click=${() => set(Math.max(lo, stepTemp(base, -1)))}>−</button>
+          <input type="number" inputmode="decimal" min=${lo} max=${hi} step="0.5" placeholder="off"
+            aria-label="Temperature in °C" .value=${t === null ? "" : String(t)}
+            @change=${typed} @keydown=${(ev: KeyboardEvent) => ev.key === "Enter" && typed(ev)}>
+          <span class="unit">°C</span>
+          <button aria-label="Half a degree warmer" ?disabled=${t !== null && t >= hi}
+            @click=${() => set(Math.min(hi, stepTemp(base, 1)))}>+</button>
+        </span>
         ${this._presets.map(
           (p) => html`<button class="preset ${t === p.temperature ? "on" : ""}" @click=${() => set(p.temperature)}
             style="--c:${tempColour(p.temperature)}" aria-pressed=${t === p.temperature}>
@@ -1209,15 +1239,6 @@ class TadoHijackScheduleCard extends LitElement {
             ${p.temperature !== null ? html`<span class="preset-temp">${p.temperature}°</span>` : nothing}
           </button>`,
         )}
-      </div>
-      <div class="slide">
-        <button class="chip" aria-label="Half a degree cooler" ?disabled=${t !== null && t <= Math.max(zone.min_temp, lo)}
-          @click=${() => set(Math.max(zone.min_temp, lo, stepTemp(base, -1)))}>−</button>
-        <input type="range" class="temp-slider" min=${lo} max=${hi} step="0.5" .value=${String(t ?? lo)}
-          style="--ramp: linear-gradient(90deg, ${ramp})" aria-label="Temperature"
-          @input=${(ev: Event) => set(Number((ev.target as HTMLInputElement).value))}>
-        <button class="chip" aria-label="Half a degree warmer" ?disabled=${t !== null && t >= Math.min(zone.max_temp, hi)}
-          @click=${() => set(Math.min(zone.max_temp, hi, stepTemp(base, 1)))}>+</button>
       </div>
       <div class="chips">
         <button class="chip" ?disabled=${e - s < 30}
@@ -1228,12 +1249,55 @@ class TadoHijackScheduleCard extends LitElement {
     </div>`;
   }
 
+  /** This room's whole week, a lane per day; tap one to edit that day. */
+  private _renderRoomWeek(zone: Zone, week: Week): TemplateResult {
+    const group = this._group(zone);
+    return html`<div class="room-week" role="group" aria-label="${zone.name} week">
+      ${DAYS.map(
+        (d) => html`<div class="lane ${group.includes(d) ? "on" : ""}" title="${DAY_SHORT[d]}"
+          @click=${() => {
+            this._day = d;
+            this._selected = null;
+          }}>
+          <span class="lane-day">${DAY_SHORT[d]}</span>
+          <div class="bar mini">${this._barContents(zone, week, [d], true)}</div>
+        </div>`,
+      )}
+    </div>`;
+  }
+
+  /** Temp | Copy: which panel shows under the bar; pressing the open one closes it. */
+  private _renderPanelToggle(day: Block[]): TemplateResult {
+    const temp = !this._copyOpen && this._selected !== null;
+    const copy = this._copyOpen;
+    const openTemp = () => {
+      if (temp) {
+        this._selected = null;
+        return;
+      }
+      this._closeCopy();
+      // Start on the block running now when viewing today, else the first block.
+      const now = this.hass ? nowIn(this.hass.config.time_zone) : null;
+      const i = now && now.day === this._day ? day.findIndex(([s, e]) => s <= now.minute && now.minute < e) : 0;
+      this._selected = Math.max(0, i);
+    };
+    const openCopy = () => {
+      if (copy) {
+        this._closeCopy();
+        return;
+      }
+      this._selected = null;
+      this._copyOpen = true;
+    };
+    return html`<span class="toggle panel-toggle" role="group" aria-label="Panel">
+      <button class=${temp ? "on" : ""} aria-pressed=${temp} @click=${openTemp}>Temp</button>
+      <button class=${copy ? "on" : ""} aria-pressed=${copy} @click=${openCopy}>Copy</button>
+    </span>`;
+  }
+
   private _renderCopy(zone: Zone): TemplateResult {
     const group = this._group(zone);
-    if (!this._copyOpen) {
-      return html`<div class="row"><button class="btn" @click=${() => (this._copyOpen = true)}>
-        Copy…</button></div>`;
-    }
+    if (!this._copyOpen) return html``;
     const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
     const week = this._copyScope === "week";
     const others = layoutGroups(this._layout(zone)).filter((g) => !g.includes(this._day));
@@ -1478,7 +1542,7 @@ class TadoHijackScheduleCard extends LitElement {
     .actual { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
     .calling { fill: var(--state-climate-heat-color, #ff8100); opacity: .85; }
     .trace, .trace-halo { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
-    .trace { stroke: var(--primary-text-color, #212121); stroke-width: 1.75; }
+    .trace { stroke: var(--primary-text-color, #212121); stroke-width: 1.4; opacity: .8; }
     .trace-halo { stroke: var(--card-background-color, #fff); stroke-width: 4; opacity: .85; }
     .actual-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: var(--secondary-text-color); margin: 2px 0 6px; }
     .actual-key .key { margin: 0; }
@@ -1504,16 +1568,24 @@ class TadoHijackScheduleCard extends LitElement {
     .preset.on { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
     .preset.on .preset-name { font-weight: 600; }
     .preset:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-    .slide { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }
-    .slide .chip { flex: none; }
-    .temp-slider { flex: 1; min-width: 0; height: 22px; background: transparent; accent-color: var(--primary-color); -webkit-appearance: none; appearance: none; }
-    .temp-slider::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--ramp); }
-    .temp-slider::-moz-range-track { height: 8px; border-radius: 4px; background: var(--ramp); }
-    .temp-slider::-webkit-slider-thumb {
-      -webkit-appearance: none; width: 18px; height: 18px; margin-top: -5px; border-radius: 50%;
-      background: var(--card-background-color, #fff); border: 2px solid var(--primary-color); box-shadow: 0 1px 3px rgba(0,0,0,.25);
+    .temp-entry {
+      display: inline-flex; align-items: center; border: 1px solid var(--divider-color, rgba(127,127,127,.4));
+      border-radius: 14px; overflow: hidden; background: var(--card-background-color, #fff); height: 28px;
     }
-    .temp-slider::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--card-background-color, #fff); border: 2px solid var(--primary-color); }
+    .temp-entry button { border: none; background: none; cursor: pointer; padding: 0 10px; height: 100%; font-size: 15px; color: var(--secondary-text-color); }
+    .temp-entry button:disabled { opacity: .35; cursor: default; }
+    .temp-entry input {
+      width: 3.4em; border: none; background: none; text-align: right; font: inherit; font-size: 13px;
+      font-variant-numeric: tabular-nums; color: var(--primary-text-color); padding: 0; -moz-appearance: textfield;
+    }
+    .temp-entry input::-webkit-outer-spin-button, .temp-entry input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .temp-entry input:focus { outline: none; }
+    .temp-entry:focus-within { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+    .temp-entry .unit { font-size: 12px; color: var(--secondary-text-color); padding: 0 2px 0 3px; }
+    .under > .panel-toggle { margin-left: auto; }
+    .hint-buttons { display: inline-flex; gap: 6px; flex: none; }
+    .room-week { display: grid; gap: 3px; margin: 6px 0 2px; }
+    .room-week .lane { grid-template-columns: 34px 1fr; }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
     .under { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
