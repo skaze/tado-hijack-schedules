@@ -200,7 +200,6 @@ class TadoHijackScheduleCard extends LitElement {
     _overlay: { state: true },
     _houseLayout: { state: true },
     _weekView: { state: true },
-    _roomWeek: { state: true },
     _weekOpen: { state: true },
     _actual: { state: true },
   };
@@ -248,8 +247,6 @@ class TadoHijackScheduleCard extends LitElement {
       return false;
     }
   })();
-  /** Room editor's Week strip: each of the seven days as a lane. */
-  private _roomWeek = false;
   /** In the whole-week view, whether the selected day's editor is open. */
   private _weekOpen = true;
   /** Overview day grouping chosen in this browser; null follows the rooms. */
@@ -522,6 +519,7 @@ class TadoHijackScheduleCard extends LitElement {
     // A viewing preference, not a heating change: it takes effect at once and
     // is remembered for the room straight away, with nothing to save.
     this._layoutNow = { ...this._layoutNow, [zone.climate]: layout };
+    this._weekOpen = true;
     const draft = this._drafts[zone.climate];
     if (draft?.layout !== undefined) {
       const { layout: _old, ...rest } = draft;
@@ -1139,7 +1137,6 @@ class TadoHijackScheduleCard extends LitElement {
       <div class="top">
         <div class="top-main">
           ${this._renderLayout(zone, layout, editable)}
-          ${this._roomWeek ? nothing : this._renderDays(layoutGroups(layout))}
         </div>
         ${this._renderSettings(zone)}
       </div>
@@ -1150,7 +1147,7 @@ class TadoHijackScheduleCard extends LitElement {
       ${zone.message && zone.status !== "in_sync"
         ? html`<div class="note ${zone.status === "error" ? "err" : ""}">${zone.message}</div>`
         : nothing}
-      ${this._roomWeek && week ? this._renderRoomWeek(zone, week, detail) : detail}
+      ${week ? this._renderPeriods(zone, week, detail) : detail}
       </div>
       ${panel}
     `;
@@ -1171,12 +1168,6 @@ class TadoHijackScheduleCard extends LitElement {
           ${LAYOUT_LABEL[l]}
         </button>`,
       )}
-      <button class="chip ${this._roomWeek ? "on" : ""}" aria-pressed=${this._roomWeek}
-        title="Show every day of this room's week"
-        @click=${() => {
-          this._roomWeek = !this._roomWeek;
-          this._weekOpen = true;
-        }}>Week</button>
     </div>`;
   }
 
@@ -1333,33 +1324,39 @@ class TadoHijackScheduleCard extends LitElement {
   }
 
   /**
-   * This room's whole week, a lane per day. Tapping a day opens its editor
-   * inline under that lane; tapping the open day again folds it.
+   * The room's periods for its grouping: one lane per group (Mon–Sun alone,
+   * Mon–Fri / Sat / Sun, or each day). Tapping a lane opens that period's
+   * editor under it; tapping it again folds it. A single period (Mon–Sun) is
+   * shown straight away as its editor.
    */
-  private _renderRoomWeek(zone: Zone, week: Week, detail: TemplateResult): TemplateResult {
-    const group = this._group(zone);
-    return html`<div class="room-week" role="group" aria-label="${zone.name} week">
-      ${DAYS.map((d) => {
-        const open = this._weekOpen && d === this._day;
-        return html`<div class="lane ${group.includes(d) ? "on" : ""} ${open ? "open" : ""}" title="${DAY_SHORT[d]}"
-            aria-expanded=${open}
+  private _renderPeriods(zone: Zone, week: Week, detail: TemplateResult): TemplateResult {
+    const groups = layoutGroups(this._layout(zone));
+    if (groups.length === 1) {
+      return html`<div class="period-single"><span class="lane-day on">${groupLabel(groups[0])}</span></div>${detail}`;
+    }
+    const today = this.hass ? nowIn(this.hass.config.time_zone).day : null;
+    return html`<div class="room-week" role="group" aria-label="${zone.name} periods">
+      ${groups.map((g) => {
+        const open = this._weekOpen && g.includes(this._day);
+        return html`<div class="lane ${open ? "open on" : ""}" title=${groupLabel(g)} aria-expanded=${open}
             @click=${() => {
               if (open) {
                 this._weekOpen = false;
                 this._selected = null;
               } else {
-                this._day = d;
+                this._day = today && g.includes(today) ? today : g[0];
                 this._weekOpen = true;
                 this._openTempForDay();
               }
             }}>
-            <span class="lane-day">${DAY_SHORT[d]}</span>
-            <div class="bar mini">${this._barContents(zone, week, [d], true)}</div>
+            <span class="lane-day">${groupLabel(g)}</span>
+            <div class="bar mini">${this._barContents(zone, week, g, true)}</div>
           </div>
           ${open ? html`<div class="week-detail">${detail}</div>` : nothing}`;
       })}
     </div>`;
   }
+
 
   /**
    * The block the Temp panel starts on for the selected day: the one running
@@ -1711,10 +1708,12 @@ class TadoHijackScheduleCard extends LitElement {
     .copy-row .lbl { min-width: 68px; }
     .panel-actions .btn { padding: 4px 12px; }
     .room-week { display: grid; gap: 3px; margin: 6px 0 2px; }
-    .room-week .lane { grid-template-columns: 34px 1fr; }
+    .room-week .lane { grid-template-columns: 56px 1fr; }
+    .period-single { margin: 6px 0 2px; }
+    .period-single .lane-day { text-align: left; }
     .room-week .lane.open .lane-day { color: var(--primary-color); font-weight: 600; }
     .room-week .lane.open .bar.mini { box-shadow: 0 0 0 2px var(--primary-color); }
-    .week-detail { margin: 6px 0 10px 40px; min-width: 0; }
+    .week-detail { margin: 6px 0 10px 62px; min-width: 0; }
     .layout { align-items: center; }
     .lbl { font-size: 12px; color: var(--secondary-text-color); margin-right: 2px; }
     /* "Select" and "Days" share a width so their chips line up */
