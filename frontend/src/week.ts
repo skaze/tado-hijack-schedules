@@ -254,18 +254,52 @@ export function fmtDuration(minutes: number): string {
   return m ? `${h} h ${String(m).padStart(2, "0")}` : `${h} h`;
 }
 
-/** Cool-to-warm fill colours, one per whole degree from 13 °C to 21 °C. */
+/**
+ * Fill colours on a "how it feels" scale (indoors, sitting still), one per whole degree from 13 °C to 24 °C:
+ * cold <=14, chilly 15-16, cool 17, fresh 18, comfortable 19, comfortably warm 20, warm 21,
+ * very warm 22, hot 23, excessive >=24.
+ */
 const RAMP = [
-  "#9ecae1", // <=13
-  "#a6dbd4", // 14
-  "#b8e0b0", // 15
-  "#d9e8a0", // 16
-  "#f3e08a", // 17
-  "#f8c77e", // 18
-  "#f5a36f", // 19
-  "#ef8a6a", // 20
-  "#e46c6c", // >=21
+  "#9ecae1", // <=13 cold
+  "#9ecae1", // 14 cold
+  "#a6dbd4", // 15 chilly
+  "#a6dbd4", // 16 chilly
+  "#b8e0b0", // 17 cool
+  "#d9e8a0", // 18 fresh
+  "#f3e08a", // 19 comfortable
+  "#f8c77e", // 20 comfortably warm
+  "#f5a36f", // 21 warm
+  "#ef8a6a", // 22 very warm
+  "#e46c6c", // 23 hot
+  "#a3182c", // >=24 excessive
 ];
+
+/** Text versions of the fill colours (same steps, darker so they read on a card background). */
+const TEXT_RAMP = [
+  "#3182ce", // <=13 cold
+  "#3182ce", // 14 cold
+  "#1a9c9c", // 15 chilly
+  "#1a9c9c", // 16 chilly
+  "#2fa877", // 17 cool
+  "#7cb342", // 18 fresh
+  "#c9a400", // 19 comfortable
+  "#e89a2c", // 20 comfortably warm
+  "#e67a1e", // 21 warm
+  "#e0603a", // 22 very warm
+  "#d32f2f", // 23 hot
+  "#a3182c", // >=24 excessive
+];
+
+/** Temperature to a text colour on the feeling scale, or null when there is no temperature. */
+export function tempTextColour(temp: number | null): string | null {
+  if (temp === null || !Number.isFinite(temp)) return null;
+  return TEXT_RAMP[Math.min(TEXT_RAMP.length - 1, Math.max(0, Math.floor(temp) - 13))];
+}
+
+/** Label colour on a fill: white on the dark excessive band, otherwise the card default. */
+export function tempInk(temp: number | null): string {
+  return temp !== null && Math.floor(temp) >= 24 ? "#fff" : "#222";
+}
 
 /** Temperature to a fill colour (off is a neutral grey that works in light and dark). */
 export function tempColour(temp: number | null): string {

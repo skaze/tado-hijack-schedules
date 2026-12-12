@@ -27,6 +27,7 @@ import {
   stepTemp,
   tempFromHeight,
   tempColour,
+  tempInk,
   type Block,
   type DayName,
   type Layout,
@@ -46,9 +47,10 @@ import {
   type Point,
   type YMD,
 } from "./history.ts";
+import "./row.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.4.7";
+const VERSION = "0.5.0";
 
 interface Zone {
   climate: string;
@@ -942,7 +944,7 @@ class TadoHijackScheduleCard extends LitElement {
       ${week[day].map(
         ([s, e, t]) => html`<div
           class="seg ${t === null ? "off" : ""}"
-          style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;background:${tempColour(t)}"
+          style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;background:${tempColour(t)};color:${tempInk(t)}"
           title="${fmt(s)}–${fmt(e)} ${t === null ? "off" : `${t} °C`}"
         >
           ${!mini && e - s >= 150 ? (t === null ? "off" : t) : ""}
@@ -1047,7 +1049,7 @@ class TadoHijackScheduleCard extends LitElement {
         ${day.map(
           ([s, e, t], i) => html`<div
             class="blk ${i === this._selected ? "sel" : ""} ${t === null ? "off" : ""} ${this._tempDrag?.index === i ? "lifting" : ""}"
-            style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;height:${height(t)}%;background:${tempColour(t)}"
+            style="left:${(s / DAY_MINUTES) * 100}%;width:${((e - s) / DAY_MINUTES) * 100}%;height:${height(t)}%;background:${tempColour(t)};color:${tempInk(t)}"
             @click=${() => {
               if (!editable) return;
               this._closeCopy();
