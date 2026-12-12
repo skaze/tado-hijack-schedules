@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   changedDays,
+  expandToGroups,
   mergeNext,
   moveBoundary,
   normaliseDay,
@@ -74,4 +75,16 @@ test("dragging a block's top edge maps height to half degrees and back", () => {
   assert.equal(tempFromHeight(130, 12, 22), 22); // dragged above the card
   assert.equal(tempFromHeight(19, 12, 22), 12); // just above the off zone
   assert.equal(tempFromHeight(10, 12, 22), null); // dragged right down: off
+});
+
+test("expandToGroups widens days to whole sets of the layout", () => {
+  assert.deepEqual(expandToGroups("one_day", ["saturday"]), [
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  ]);
+  assert.deepEqual(expandToGroups("three_day", ["tuesday", "sunday"]), [
+    "monday", "tuesday", "wednesday", "thursday", "friday", "sunday",
+  ]);
+  assert.deepEqual(expandToGroups("three_day", ["saturday"]), ["saturday"]);
+  assert.deepEqual(expandToGroups("seven_day", ["sunday", "monday"]), ["monday", "sunday"]);
+  assert.deepEqual(expandToGroups("seven_day", []), []);
 });

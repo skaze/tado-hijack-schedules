@@ -99,6 +99,12 @@ export function groupLabel(group: DayName[]): string {
     : `${DAY_SHORT[group[0]]}–${DAY_SHORT[group[group.length - 1]]}`;
 }
 
+/** Every day in the groups of `layout` that hold any of `days`, in week order. */
+export function expandToGroups(layout: Layout, days: DayName[]): DayName[] {
+  const hit = new Set(days.flatMap((d) => groupOf(layout, d)));
+  return DAYS.filter((d) => hit.has(d));
+}
+
 /** True when every group of the layout has identical days. */
 export function layoutFits(week: Week, layout: Layout): boolean {
   return layoutGroups(layout).every((g) => g.every((d) => daysEqual(week[d], week[g[0]])));

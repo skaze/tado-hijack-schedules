@@ -15,6 +15,7 @@ import {
   fmtDuration,
   heightFor,
   groupLabel,
+  expandToGroups,
   groupOf,
   layoutFits,
   layoutGroups,
@@ -50,7 +51,7 @@ import {
 import "./row.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 
 interface Zone {
   climate: string;
@@ -622,19 +623,40 @@ class TadoHijackScheduleCard extends LitElement {
       return;
     }
     const blocks = src[this._day];
-    const targetDays = [...new Set(this._copyDays.flatMap((d) => groupOf(layout, d)))];
+    const targetDays = expandToGroups(layout, this._copyDays);
     if (targetDays.length) this._patch(zone.climate, { week: setDays(src, targetDays, blocks) });
-    const roomDays = [...new Set([...this._group(zone), ...targetDays])];
-    for (const climate of this._copyRooms) {
+    for (const { climate, days } of this._copyPlan(zone)) {
       const target = this._zone(climate);
       const base = target && this._week(target);
       if (!target || !base) continue;
-      const week = setDays(base, roomDays, blocks);
+      const week = setDays(base, days, blocks);
       const patch: Draft = { week };
       if (!layoutFits(week, this._layout(target))) patch.layout = bestLayout(week);
       this._patch(climate, patch);
     }
     this._closeCopy();
+  }
+
+  /**
+   * Which days of each selected room a group copy writes: the source group and
+   * any "to" days, widened to whole sets of that room's own day grouping, so
+   * copying Sat into a Mon–Sun room changes its whole Mon–Sun set.
+   */
+  private _copyPlan(zone: Zone): { climate: string; name: string; days: DayName[] }[] {
+    const layout = this._layout(zone);
+    const source = [...new Set([...this._group(zone), ...expandToGroups(layout, this._copyDays)])];
+    return this._copyRooms.flatMap((climate) => {
+      const target = this._zone(climate);
+      if (!target || !this._week(target)) return [];
+      return [{ climate, name: target.name, days: expandToGroups(this._layout(target), source) }];
+    });
+  }
+
+  /** "Mon–Fri, Sat" for days of a room, naming whole sets of its grouping. */
+  private _daysLabel(zone: Zone, days: DayName[]): string {
+    return layoutGroups(this._layout(zone))
+      .flatMap((g) => (g.every((d) => days.includes(d)) ? [groupLabel(g)] : g.filter((d) => days.includes(d)).map((d) => DAY_SHORT[d])))
+      .join(", ");
   }
 
   // ----- drag -----------------------------------------------------------------
@@ -855,7 +877,7 @@ class TadoHijackScheduleCard extends LitElement {
           const row = html`
             <button class="name ${open ? "open" : ""}" aria-expanded=${open}
               @click=${(ev: Event) => this._openRoom(zone, ev)}>
-              ${zone.name}${dirty ? html`<span class="dot" title="Unsaved"></span>` : nothing}
+              ${zone.name}${dirty ? html`<span class="dot" title="Not saved to Tado"></span>` : nothing}
             </button>
             ${this._weekView
               ? html`<div class="lanes">
@@ -871,9 +893,13 @@ class TadoHijackScheduleCard extends LitElement {
               : html`<div class="bar" @click=${(ev: Event) => this._openRoom(zone, ev)}>
                   ${this._barContents(zone, week, [this._day])}
                 </div>`}
-            <span class="cur ${zone.status === "in_sync" ? "" : "warn"}" title=${zone.message ?? ""}>
-              ${zone.status !== "in_sync" ? "!" : temp !== null ? `${temp.toFixed(1)}°` : ""}
-            </span>
+            ${dirty && !open
+              ? html`<button class="cur save-room" ?disabled=${this._saving}
+                  title="Not sent to Tado: ${this._describe(zone, this._changes(zone))}. Save to Tado."
+                  @click=${(ev: Event) => { ev.stopPropagation(); void this._save(zone); }}>Save</button>`
+              : html`<span class="cur ${zone.status === "in_sync" ? "" : "warn"}" title=${zone.message ?? ""}>
+                  ${zone.status !== "in_sync" ? "!" : temp !== null ? `${temp.toFixed(1)}°` : ""}
+                </span>`}
           `;
           // The open room's box takes in its own summary row as its first line.
           return open
@@ -1454,6 +1480,12 @@ class TadoHijackScheduleCard extends LitElement {
               ${this._copyRooms.length === rooms.length ? "None" : "All rooms"}</button>`
           : nothing}
       </div>
+      ${!week && this._copyRooms.length
+        ? html`<div class="hint copy-plan">
+            Writes ${this._copyPlan(zone).map((p) => `${p.name}: ${this._daysLabel(this._zone(p.climate)!, p.days)}`).join(" · ")}.
+            Each room then needs saving to Tado.
+          </div>`
+        : nothing}
     </div>`;
   }
 
@@ -1462,9 +1494,7 @@ class TadoHijackScheduleCard extends LitElement {
     if (c.layout) parts.push(`layout ${LAYOUT_LABEL[this._layout(zone)]}`);
     if (c.days.length) {
       // Name whole groups of the room's layout ("Mon–Fri") rather than each day.
-      const names = layoutGroups(this._layout(zone))
-        .flatMap((g) => (g.every((d) => c.days.includes(d)) ? [groupLabel(g)] : g.filter((d) => c.days.includes(d)).map((d) => DAY_SHORT[d])));
-      parts.push(`schedule ${names.join(", ")}`);
+      parts.push(`schedule ${this._daysLabel(zone, c.days)}`);
     }
     if (c.away) {
       const v = this._away(zone);
@@ -1483,7 +1513,13 @@ class TadoHijackScheduleCard extends LitElement {
       ${dirty.length
         ? html`<div class="changes">
             <div class="panel-head">Unsaved changes</div>
-            ${dirty.map(({ z, c }) => html`<div>${z.name}: ${this._describe(z, c)}</div>`)}
+            ${dirty.map(({ z, c }) => html`<div class="change-row">
+              <span>${z.name}: ${this._describe(z, c)}</span>
+              <span class="change-actions">
+                <button class="btn" @click=${() => this._discardRoom(z)}>Discard</button>
+                <button class="btn primary" ?disabled=${this._saving} @click=${() => this._save(z)}>Save</button>
+              </span>
+            </div>`)}
           </div>`
         : nothing}
       ${this._error ? html`<div class="note err">${this._error}</div>` : nothing}
@@ -1528,6 +1564,12 @@ class TadoHijackScheduleCard extends LitElement {
     .now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--error-color, #db4437); pointer-events: none; }
     .cur { font-size: 12px; color: var(--secondary-text-color); text-align: right; }
     .cur.warn { color: var(--warning-color, #ffa000); font-weight: 600; }
+    button.cur.save-room { border: none; border-radius: 4px; padding: 2px 0; cursor: pointer; font-weight: 600; text-align: center;
+      background: var(--warning-color, #ffa000); color: #fff; }
+    button.cur.save-room:disabled { opacity: .5; cursor: default; }
+    .change-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 3px 0; }
+    .change-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+    .copy-plan { margin: 6px 0 0; }
     .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 11px; color: var(--secondary-text-color); }
     .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
     .hint { font-size: 12px; color: var(--secondary-text-color); margin: 4px 0 8px; }
