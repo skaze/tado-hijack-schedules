@@ -281,19 +281,19 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     </div>`}_describe(t,e){const s=[];if(e.layout&&s.push(`layout ${ft[this._layout(t)]}`),e.days.length&&s.push(`schedule ${this._daysLabel(t,e.days)}`),e.away){const e=this._away(t);s.push("away "+(0===e?"frost protection":`${e} °C`))}return e.early&&s.push("early start "+(this._earlyOn(t)?"on":"off")),s.join("; ")}_renderFooter(){const t=this._zones.map(t=>({z:t,c:this._changes(t)})).filter(({c:t})=>t.days.length||t.layout||t.away||t.early);return t.length||this._error?W`
       ${t.length?W`<div class="changes">
             <div class="panel-head">Unsaved changes</div>
-            ${t.map(({z:t,c:e})=>W`<div class="change-row">
-              <span>${t.name}: ${this._describe(t,e)}</span>
-              <span class="change-actions">
-                <button class="btn" @click=${()=>this._discardRoom(t)}>Discard</button>
-                <button class="btn primary" ?disabled=${this._saving} @click=${()=>this._save(t)}>Save</button>
-              </span>
+            ${t.map(({z:e,c:s})=>W`<div class="change-row">
+              <span>${e.name}: ${this._describe(e,s)}</span>
+              ${t.length>1?W`<span class="change-actions">
+                    <button class="btn" @click=${()=>this._discardRoom(e)}>Discard</button>
+                    <button class="btn primary" ?disabled=${this._saving} @click=${()=>this._save(e)}>Save</button>
+                  </span>`:V}
             </div>`)}
           </div>`:V}
       ${this._error?W`<div class="note err">${this._error}</div>`:V}
       ${t.length?W`<div class="row">
-            <button class="btn" @click=${this._discard}>Discard</button>
+            <button class="btn" @click=${this._discard}>${t.length>1?"Discard all":"Discard"}</button>
             <button class="btn primary" ?disabled=${this._saving} @click=${()=>this._save()}>
-              ${this._saving?"Saving…":"Save to Tado"}
+              ${this._saving?"Saving…":t.length>1?"Save all to Tado":"Save to Tado"}
             </button>
           </div>`:V}
     `:V}}Zt.properties={hass:{attribute:!1},_config:{state:!0},_zones:{state:!0},_day:{state:!0},_room:{state:!0},_selected:{state:!0},_drafts:{state:!0},_copyOpen:{state:!0},_copyDays:{state:!0},_copyRooms:{state:!0},_copyScope:{state:!0},_saving:{state:!0},_error:{state:!0},_now:{state:!0},_active:{state:!0},_editorWidth:{state:!0},_presets:{state:!0},_layoutNow:{state:!0},_overlay:{state:!0},_houseLayout:{state:!0},_weekView:{state:!0},_weekOpen:{state:!0},_actual:{state:!0}},Zt.styles=((t,...e)=>{const i=1===t.length?t[0]:e.reduce((e,s,i)=>e+(t=>{if(!0===t._$cssResult$)return t.cssText;if("number"==typeof t)return t;throw Error("Value passed to 'css' function must be a 'css' function result: "+t+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(s)+t[i+1],t[0]);return new a(i,t,s)})`
@@ -553,4 +553,4 @@ const t=globalThis,e=t.ShadowRoot&&(void 0===t.ShadyCSS||t.ShadyCSS.nativeShadow
     .stepper button { font-size: 16px; line-height: 1; padding: 4px 11px; }
     .toggle button:disabled, .stepper button:disabled { opacity: .4; cursor: default; }
     .toggle button:focus-visible, .stepper button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  `,customElements.get("tado-hijack-schedule-card")||(customElements.define("tado-hijack-schedule-card",Zt),window.customCards??=[],window.customCards.push({type:"tado-hijack-schedule-card",name:"Tado Hijack schedule",description:"View and edit Tado heating schedules for every room.",preview:!1}),console.info("%c tado-hijack-schedule-card 0.5.3 ","background:#185FA5;color:#fff"));
+  `,customElements.get("tado-hijack-schedule-card")||(customElements.define("tado-hijack-schedule-card",Zt),window.customCards??=[],window.customCards.push({type:"tado-hijack-schedule-card",name:"Tado Hijack schedule",description:"View and edit Tado heating schedules for every room.",preview:!1}),console.info("%c tado-hijack-schedule-card 0.5.4 ","background:#185FA5;color:#fff"));

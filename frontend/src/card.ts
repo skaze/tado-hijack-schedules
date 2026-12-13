@@ -50,7 +50,7 @@ import {
 } from "./history.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.5.3";
+const VERSION = "0.5.4";
 
 interface Zone {
   climate: string;
@@ -1506,19 +1506,23 @@ class TadoHijackScheduleCard extends LitElement {
             <div class="panel-head">Unsaved changes</div>
             ${dirty.map(({ z, c }) => html`<div class="change-row">
               <span>${z.name}: ${this._describe(z, c)}</span>
-              <span class="change-actions">
-                <button class="btn" @click=${() => this._discardRoom(z)}>Discard</button>
-                <button class="btn primary" ?disabled=${this._saving} @click=${() => this._save(z)}>Save</button>
-              </span>
+              ${dirty.length > 1
+                ? // Per-room buttons only when several rooms are unsaved; with one,
+                  // the Discard / Save to Tado row below does the same.
+                  html`<span class="change-actions">
+                    <button class="btn" @click=${() => this._discardRoom(z)}>Discard</button>
+                    <button class="btn primary" ?disabled=${this._saving} @click=${() => this._save(z)}>Save</button>
+                  </span>`
+                : nothing}
             </div>`)}
           </div>`
         : nothing}
       ${this._error ? html`<div class="note err">${this._error}</div>` : nothing}
       ${dirty.length
         ? html`<div class="row">
-            <button class="btn" @click=${this._discard}>Discard</button>
+            <button class="btn" @click=${this._discard}>${dirty.length > 1 ? "Discard all" : "Discard"}</button>
             <button class="btn primary" ?disabled=${this._saving} @click=${() => this._save()}>
-              ${this._saving ? "Saving…" : "Save to Tado"}
+              ${this._saving ? "Saving…" : dirty.length > 1 ? "Save all to Tado" : "Save to Tado"}
             </button>
           </div>`
         : nothing}
