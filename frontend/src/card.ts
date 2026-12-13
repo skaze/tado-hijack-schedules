@@ -48,10 +48,9 @@ import {
   type Point,
   type YMD,
 } from "./history.ts";
-import "./row.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.5.1";
+const VERSION = "0.5.2";
 
 interface Zone {
   climate: string;

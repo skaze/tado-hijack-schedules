@@ -56,28 +56,6 @@ max_temp: 22
 
 Only admins can edit; everyone else gets a read-only view.
 
-### Heating card
-
-A compact two-line control for one room, loaded with the schedule card (no resource to add):
-
-- **Line 1:** the mode (Auto, Override, Off or Away) and the room temperature, the valve demand (%), and −/target/+ to set an override.
-- **Line 2:** what the schedule asks for now and until when, the override and when it ends with a button back to the schedule, and a button that opens the room's schedule editor inline (tapping the schedule text does the same; remembered per browser).
-- The mode word, the radiator icon and the temperature are coloured on the same feeling scale as the schedule blocks (cold, chilly, cool, fresh, comfortable, comfortably warm, warm, very warm, hot, excessive from 24 °C).
-
-```yaml
-type: custom:tado-hijack-heating-card
-entity: climate.living_room
-sensor: sensor.living_room_temperature        # optional, room sensor for the temperature and the editor
-presence: sensor.tado_home_hub_tado_mode      # optional, shows "Away" when this says AWAY / not_home / off
-overlay: manual                               # optional, manual (default) or next_block for −/+ overrides
-manual_label: "→ 00:00"                       # optional, text for a manual override's end (default "manual")
-step: 0.5                                     # optional
-name: Heating                                 # optional, fixed label instead of the mode
-schedule: true                                # optional, false hides the schedule button
-```
-
-The zone's plan calendar, zone mode, heating power and resume button are found from the climate entity's device; set `plan`, `zone_mode`, `demand` or `resume` to override them. −/+ waits 1.5 s after the last tap, then calls `tado_hijack.set_mode`. The schedule editor works for rooms this integration manages; for other rooms set `schedule: false`.
-
 ## How the sync decides
 
 For each room the integration remembers the week that both sides last agreed on (`last_synced`, which survives restarts). When either side changes:
