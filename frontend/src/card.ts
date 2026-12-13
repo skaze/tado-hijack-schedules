@@ -50,7 +50,7 @@ import {
 } from "./history.ts";
 
 const DOMAIN = "tado_hijack_schedules";
-const VERSION = "0.5.2";
+const VERSION = "0.5.3";
 
 interface Zone {
   climate: string;
@@ -1124,8 +1124,8 @@ class TadoHijackScheduleCard extends LitElement {
         ${editable ? this._renderReadout(day) : nothing}
       </div>
       ${day.length ? this._renderDims(day, editable) : this._axis()}
-      ${this._overlay ? this._renderActualKey(zone) : nothing}
-      <div class="under">
+      <div class="keys">
+        ${this._overlay ? this._renderActualKey(zone) : nothing}
         ${this._renderWarmKey(zone, day)}
       </div>
     `;
@@ -1204,21 +1204,13 @@ class TadoHijackScheduleCard extends LitElement {
     const a = this._actual;
     if (!a || a.key !== this._actualKey(zone)) return nothing;
     const y = (t: number) => 100 - height(t);
-    const day = this._week(zone)?.[this._day] ?? [];
     const line = a.temps.map(([m, t]) => `${m.toFixed(1)},${y(t).toFixed(2)}`).join(" ");
     return html`<svg class="actual" viewBox="0 0 ${DAY_MINUTES} 100" preserveAspectRatio="none" aria-hidden="true">
-      ${a.spans.flatMap(([s, e, p]) =>
-        // Power as a share of the block it falls in: 100% reaches that block's
-        // top, never above it. A span crossing a block edge is cut there.
-        day
-          .filter(([bs, be]) => be > s && bs < e)
-          .map(([bs, be, t]) => {
-            const x0 = Math.max(s, bs);
-            const x1 = Math.min(e, be);
-            const h = Math.max(1.5, (Math.min(100, p) / 100) * height(t));
-            return svg`<rect class="calling" x=${x0} width=${Math.max(x1 - x0, 2)} y=${100 - h} height=${h}></rect>`;
-          }),
-      )}
+      ${a.spans.map(([s, e, p]) => {
+        // Power on the whole height of the schedule area: 100% reaches the top.
+        const h = Math.max(1.5, Math.min(100, Math.max(0, p)));
+        return svg`<rect class="calling" x=${s} width=${Math.max(e - s, 2)} y=${100 - h} height=${h}></rect>`;
+      })}
       ${a.temps.length
         ? svg`<polyline class="trace-halo" points=${line}></polyline><polyline class="trace" points=${line}></polyline>`
         : nothing}
@@ -1242,8 +1234,8 @@ class TadoHijackScheduleCard extends LitElement {
         ? html`<span>Loading history…</span>`
         : a.error
           ? html`<span class="err">${a.error}</span>`
-          : html`<span class="key"><i class="k-line"></i>Room temperature</span>
-              <span class="key"><i class="k-bar"></i>Radiator calling${calling ? html`, ${fmtDuration(Math.round(calling))} in all` : nothing}</span>
+          : html`<span class="key"><i class="k-line"></i>Room</span>
+              <span class="key" title="Radiator calling; bar height = valve demand, 100% = full height"><i class="k-bar"></i>Calling${calling ? html` ${fmtDuration(Math.round(calling))}` : nothing}</span>
               ${off > 30
                 ? html`<span class="stale" title="Tado's setpoint differed from this schedule for ${fmtDuration(Math.round(off))} that day">
                     Note: values reflect a previous schedule (${when})</span>`
@@ -1312,8 +1304,8 @@ class TadoHijackScheduleCard extends LitElement {
       ? `${es.rate} °C/h, from ${es.samples} warm-up${es.samples === 1 ? "" : "s"}`
       : `${es.rate} °C/h until one is seen`;
     return html`<div class="actual-key">
-      <span class="key" title="Estimated from the room's heat-up rate: ${rate}"><i class="sw est"></i>~ estimated start (${rate})</span>
-      ${warm.some((w) => w.seen) ? html`<span class="key"><i class="sw seen"></i>seen starting</span>` : nothing}
+      <span class="key" title="Early Start, estimated from the room's heat-up rate: ${rate}"><i class="sw est"></i>~ Est. start</span>
+      ${warm.some((w) => w.seen) ? html`<span class="key" title="Early Start seen in the room's history"><i class="sw seen"></i>Seen start</span>` : nothing}
     </div>`;
   }
 
@@ -1706,9 +1698,12 @@ class TadoHijackScheduleCard extends LitElement {
     .trace, .trace-halo { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
     .trace { stroke: var(--primary-text-color, #212121); stroke-width: 1.4; opacity: .8; }
     .trace-halo { stroke: var(--card-background-color, #fff); stroke-width: 4; opacity: .85; }
-    .actual-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: var(--secondary-text-color); margin: 2px 0 6px; }
+    .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin: 2px 0 6px; }
+    .keys:empty { display: none; }
+    .actual-key { display: contents; font-size: 11px; color: var(--secondary-text-color); }
+    .keys { font-size: 11px; color: var(--secondary-text-color); line-height: 1.4; }
     .actual-key .key { margin: 0; }
-    .actual-key .when { margin-left: auto; font-variant-numeric: tabular-nums; }
+    .actual-key .when { margin-left: auto; order: 9; font-variant-numeric: tabular-nums; }
     .actual-key .err { color: var(--error-color, #db4437); }
     .k-line { width: 16px; height: 0; border-top: 2px solid var(--primary-text-color); }
     .actual-key .stale { color: var(--warning-color, #b26a00); }
