@@ -71,4 +71,6 @@ STATUSES: Final = (
 )
 
 SERVICE_SYNC: Final = "sync_zone"
+SERVICE_USE_SCHEDULE: Final = "use_schedule"
+SERVICE_SAVE_SCHEDULE: Final = "save_schedule"
 FRONTEND_URL: Final = f"/{DOMAIN}/heating-schedule-card.js"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -36,10 +37,11 @@ from .const import (
     DEFAULT_TIMETABLE_MODE,
     DOMAIN,
     FRONTEND_URL,
+    SERVICE_SAVE_SCHEDULE,
     SERVICE_SYNC,
+    SERVICE_USE_SCHEDULE,
     STORAGE_KEY,
     STORAGE_VERSION,
-    TEMP_KEY,
 )
 from .early import EarlyStartLog, detect_early_start
 from .helper_store import HelperStore, HelperStoreError
@@ -48,17 +50,18 @@ from .model import (
     LAYOUTS,
     ScheduleError,
     Week,
-    helper_days_from_week,
     week_from_json,
+    week_from_tado_plan,
     week_to_json,
 )
+from .switcher import Switcher
 from .sync import ZoneSync
 from .websocket import async_register_websocket
 from .zones import discover_zones
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SELECT, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SYNC_SCHEMA = vol.Schema(
@@ -67,6 +70,22 @@ SYNC_SCHEMA = vol.Schema(
         vol.Optional("direction", default="reconcile"): vol.In(
             ["reconcile", "pull", "push"]
         ),
+    }
+)
+
+USE_SCHEMA = vol.Schema(
+    {
+        vol.Required("schedule"): cv.string,
+        vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
+        vol.Optional("start"): cv.date,
+        vol.Optional("until"): cv.date,
+    }
+)
+SAVE_SCHEMA = vol.Schema(
+    {
+        vol.Required("schedule"): cv.string,
+        vol.Required(ATTR_ENTITY_ID): cv.entity_id,
+        vol.Required("plan"): dict,
     }
 )
 
@@ -85,11 +104,13 @@ class ScheduleManager:
         self._unsub_early = None
         self._early_by_entity: dict[str, ZoneSync] = {}
         self._data: dict[str, Any] = {}
+        self.schedules: Switcher
 
     async def async_setup(self) -> None:
         """Load state, link zones and start syncing."""
         self._data = await self.store.async_load() or {"zones": {}}
         self.helpers = HelperStore(self.hass)
+        self.schedules = Switcher(self.hass, self, self._data.get("schedules"))
         options = self.entry.options
         found = discover_zones(self.hass)
         for climate in options.get(CONF_ZONES, []):
@@ -112,13 +133,16 @@ class ScheduleManager:
                 zone,
                 self.helpers,
                 last_synced=last,
-                save=self._schedule_save,
+                save=self.schedule_save,
                 timetable_mode=options.get(CONF_TIMETABLE_MODE, DEFAULT_TIMETABLE_MODE),
                 debounce=float(options.get(CONF_DEBOUNCE, DEFAULT_DEBOUNCE)),
                 confirm_timeout=float(
                     options.get(CONF_CONFIRM_TIMEOUT, DEFAULT_CONFIRM_TIMEOUT)
                 ),
+                wanted=partial(self._running_week, climate),
+                on_week=partial(self.schedules.take_week, climate),
             )
+            sync.switching = bool(stored.get("switching"))
             if stored.get("layout") in LAYOUTS:
                 sync.layout = stored["layout"]
             sync.early = EarlyStartLog.from_json(stored.get("early"))
@@ -128,6 +152,10 @@ class ScheduleManager:
         self._watch_early_start()
         for sync in self.syncs.values():
             await sync.async_start()
+        self.schedules.async_start()
+
+    def _running_week(self, climate: str) -> Week | None:
+        return self.schedules.book.running_week(climate)
 
     # ----- Early Start ----------------------------------------------------------
 
@@ -186,12 +214,12 @@ class ScheduleManager:
             f"{step.start // 60:02d}:{step.start % 60:02d}",
             sync.early.rate,
         )
-        self._schedule_save()
+        self.schedule_save()
         sync.notify_changed()
 
     async def async_set_early_start(self, climate: str, on: bool) -> None:
         """Turn Tado's Early Start on or off for the zone through Hijack."""
-        sync = self._sync_for(climate)
+        sync = self.sync_for(climate)
         if not sync.zone.early_start:
             raise ScheduleError(f"{sync.friendly_name} has no Early Start setting")
         await self.hass.services.async_call(
@@ -206,12 +234,20 @@ class ScheduleManager:
         self, change_type: str, item_id: str, _item: dict
     ) -> None:
         sync = self._by_helper.get(item_id)
-        if sync is not None:
-            sync.helper_changed(change_type)
+        if sync is None:
+            return
+        if not sync.writing_helper and change_type != "removed":
+            self.schedules.helper_edited(sync)
+        sync.helper_changed(change_type)
 
     @callback
-    def _schedule_save(self) -> None:
+    def schedule_save(self) -> None:
+        """Store the state shortly."""
         self.store.async_delay_save(self._snapshot, 2)
+
+    async def async_save_now(self) -> None:
+        """Store the state before going on."""
+        await self.store.async_save(self._snapshot())
 
     @callback
     def _snapshot(self) -> dict[str, Any]:
@@ -224,12 +260,18 @@ class ScheduleManager:
                 zone["layout"] = sync.layout
             else:
                 zone.pop("layout", None)
+            if sync.switching:
+                zone["switching"] = True
+            else:
+                zone.pop("switching", None)
             if sync.early.samples or sync.early.observed:
                 zone["early"] = sync.early.to_json()
+        self._data["schedules"] = self.schedules.book.to_json()
         return self._data
 
     async def async_unload(self) -> None:
         """Stop every zone."""
+        await self.schedules.async_stop()
         if self._unsub_helpers:
             self._unsub_helpers()
         if self._unsub_early:
@@ -238,7 +280,8 @@ class ScheduleManager:
             await sync.async_stop()
         await self.store.async_save(self._snapshot())
 
-    def _sync_for(self, climate: str) -> ZoneSync:
+    def sync_for(self, climate: str) -> ZoneSync:
+        """The zone's sync engine (raises if it isn't managed)."""
         sync = self.syncs.get(climate)
         if sync is None or self.helpers is None:
             raise ScheduleError(f"{climate} is not managed")
@@ -249,15 +292,15 @@ class ScheduleManager:
         """Remember how the card groups this zone's days while editing."""
         if layout is not None and layout not in LAYOUTS:
             raise ScheduleError(f"Unknown layout {layout!r}")
-        sync = self._sync_for(climate)
+        sync = self.sync_for(climate)
         if sync.layout != layout:
             sync.layout = layout
-            self._schedule_save()
+            self.schedule_save()
             sync.notify_changed()
 
     async def async_set_away(self, climate: str, temperature: float) -> None:
         """Set the zone's Tado away temperature (0 is off) through Hijack."""
-        sync = self._sync_for(climate)
+        sync = self.sync_for(climate)
         entity_id = sync.zone.away
         state = self.hass.states.get(entity_id) if entity_id else None
         if entity_id is None or state is None:
@@ -275,22 +318,6 @@ class ScheduleManager:
             blocking=True,
         )
         sync.notify_changed()
-
-    async def async_save_week(self, climate: str, week: Week) -> None:
-        """Write a week to the zone's helper; the change listener pushes it."""
-        sync = self._sync_for(climate)
-        assert self.helpers is not None
-        if self.helpers.get(sync.zone.helper_id) is None:
-            raise ScheduleError(
-                "The helper does not exist yet; fetch the Tado plan first"
-            )
-        item = self.helpers.get(sync.zone.helper_id) or {}
-        await self.helpers.async_update(
-            sync.zone.helper_id,
-            item.get("name", f"Heating {sync.friendly_name}"),
-            item.get("icon"),
-            helper_days_from_week(week, TEMP_KEY),
-        )
 
 
 type ScheduleConfigEntry = ConfigEntry[ScheduleManager]
@@ -322,7 +349,39 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             except ScheduleError as err:
                 raise HomeAssistantError(str(err)) from err
 
+    async def _use(call: ServiceCall) -> None:
+        schedules = _manager(hass).schedules
+        try:
+            schedule = schedules.book.find(call.data["schedule"])
+            for climate in call.data.get(ATTR_ENTITY_ID) or [None]:
+                await schedules.async_use(
+                    schedule,
+                    climate=climate,
+                    first=call.data.get("start"),
+                    last=call.data.get("until"),
+                    wait=True,
+                )
+        except ScheduleError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async def _save(call: ServiceCall) -> None:
+        schedules = _manager(hass).schedules
+        try:
+            week = week_from_tado_plan(call.data["plan"])
+            _manager(hass).sync_for(call.data[ATTR_ENTITY_ID])
+            try:
+                schedule = schedules.book.find(call.data["schedule"])
+            except ScheduleError:
+                schedule = schedules.async_create(call.data["schedule"])
+            await schedules.async_set_week(call.data[ATTR_ENTITY_ID], week, schedule)
+        except (ScheduleError, KeyError, TypeError, AttributeError) as err:
+            raise ServiceValidationError(f"Invalid schedule: {err}") from err
+
     hass.services.async_register(DOMAIN, SERVICE_SYNC, _sync, schema=SYNC_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_USE_SCHEDULE, _use, schema=USE_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_SAVE_SCHEDULE, _save, schema=SAVE_SCHEMA
+    )
     return True
 
 

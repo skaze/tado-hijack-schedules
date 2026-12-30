@@ -67,6 +67,11 @@
           "waiting_for_tado": "Waiting for Tado plan"
         }
       }
+    },
+    "select": {
+      "schedule": {
+        "name": "Heating schedule"
+      }
     }
   },
   "services": {
@@ -81,6 +86,46 @@
         "direction": {
           "name": "Direction",
           "description": "reconcile compares both sides; pull copies Tado into the helper (recreating it if deleted); push sends the helper to Tado."
+        }
+      }
+    },
+    "use_schedule": {
+      "name": "Use schedule",
+      "description": "Turn a named heating schedule on, for the house or for single rooms.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Its name, for example Normal."
+        },
+        "entity_id": {
+          "name": "Rooms",
+          "description": "Only these rooms. Leave out for the whole house, which also ends any single-room exceptions."
+        },
+        "start": {
+          "name": "First day",
+          "description": "Plan it from this day (whole house only). Leave out to start now."
+        },
+        "until": {
+          "name": "Last day",
+          "description": "Normal comes back at the end of this day. Leave out to keep it on until you switch."
+        }
+      }
+    },
+    "save_schedule": {
+      "name": "Save schedule",
+      "description": "Set one room's times in a named schedule, creating the schedule if there is none with that name.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Its name."
+        },
+        "entity_id": {
+          "name": "Room",
+          "description": "Tado climate entity of a managed zone."
+        },
+        "plan": {
+          "name": "Plan",
+          "description": "Weekly plan in the shape of the plan attribute on Tado Hijack's zone plan calendar."
         }
       }
     }

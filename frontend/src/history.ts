@@ -158,3 +158,60 @@ export function scheduleMismatchMinutes(
   }
   return total;
 }
+
+export type Setpoint = [number, number | null];
+type DayBlocks = [number, number, number | null][];
+
+/** Minutes per recorded step, matching the editor's snap. */
+const STEP = 15;
+const EARLY_LEAD = 180;
+
+function valueAt<T>(steps: [number, T][], minute: number): T | undefined {
+  let found: T | undefined;
+  for (const [at, value] of steps) {
+    if (at > minute) break;
+    found = value;
+  }
+  return found;
+}
+
+function blockAt(day: DayBlocks, minute: number): number {
+  return day.findIndex(([s, e]) => s <= minute && minute < e);
+}
+
+/**
+ * Turn what a room was set to on a day into schedule blocks, in 15-minute steps
+ * and half degrees.
+ *
+ * Time with nothing recorded (before the first reading, after `endMinute`) and
+ * time when everyone was out (`home` 0) comes from `rest`. With `early`, a
+ * setpoint raised ahead of a warmer block of `ran`, the schedule that was
+ * running, is Tado's Early Start, so the block keeps its scheduled time.
+ */
+export function recordDay(
+  setpoints: Setpoint[],
+  endMinute: number,
+  home: Point[],
+  rest: DayBlocks,
+  ran: DayBlocks | null,
+  early: boolean,
+): DayBlocks {
+  const out: DayBlocks = [];
+  for (let start = 0; start < DAY_MINUTES; start += STEP) {
+    const mid = start + STEP / 2;
+    const fallback = rest[blockAt(rest, mid)]?.[2] ?? null;
+    let temp = mid <= endMinute && valueAt(home, mid) !== 0 ? valueAt(setpoints, mid) : undefined;
+    if (temp === undefined) temp = fallback;
+    else if (temp !== null) {
+      temp = temp <= 5 ? null : Math.round(temp * 2) / 2;
+      const i = early && ran ? blockAt(ran, mid) : -1;
+      const next = i >= 0 ? ran![i + 1] : undefined;
+      const now = i >= 0 ? ran![i][2] : null;
+      if (next && next[2] === temp && (now === null || now < next[2]!) && next[0] - mid <= EARLY_LEAD) temp = now;
+    }
+    const last = out[out.length - 1];
+    if (last && last[2] === temp) last[1] = start + STEP;
+    else out.push([start, start + STEP, temp]);
+  }
+  return out;
+}

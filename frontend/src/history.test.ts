@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { heatingSpans, lastDateFor, numberState, toPoints, zonedMidnight } from "./history.ts";
+import { heatingSpans, lastDateFor, numberState, recordDay, toPoints, zonedMidnight } from "./history.ts";
 
 test("zonedMidnight handles GMT, BST and the change days", () => {
   const london = "Europe/London";
@@ -64,4 +64,28 @@ test("schedule mismatch: matches, early start, overrides and old schedules", asy
     { s: "auto", a: { temperature: 18 }, lu: start + 360 * 60 },
   ], start, 600);
   assert.deepEqual(pts, [[0, null], [360, 18], [600, 18]]);
+});
+
+const RAN: [number, number, number | null][] = [[0, 420, 16], [420, 1320, 19], [1320, 1440, 16]];
+
+test("recordDay: a hand-set evening becomes a block, the rest of the day stays", () => {
+  const steps: [number, number | null][] = [[0, 16], [420, 19], [1082, 21], [1199, 19]];
+  assert.deepEqual(recordDay(steps, 1200, [], RAN, RAN, false), [
+    [0, 420, 16], [420, 1080, 19], [1080, 1200, 21], [1200, 1320, 19], [1320, 1440, 16],
+  ]);
+});
+
+test("recordDay: away time and early start come from the schedule", () => {
+  // Early start raises the setpoint at 06:00; everyone is out 10:00-12:00.
+  const steps: [number, number | null][] = [[0, 16], [360, 19], [600, 12], [720, 19], [1320, 16]];
+  const home: [number, number][] = [[0, 1], [600, 0], [720, 1]];
+  assert.deepEqual(recordDay(steps, 1440, home, RAN, RAN, true), RAN);
+  assert.deepEqual(recordDay(steps, 1440, home, RAN, RAN, false)[1], [360, 1320, 19]);
+});
+
+test("recordDay: off, odd temperatures and no history", () => {
+  assert.deepEqual(recordDay([[0, null], [600, 18.3], [900, 5]], 1440, [], RAN, null, false), [
+    [0, 600, null], [600, 900, 18.5], [900, 1440, null],
+  ]);
+  assert.deepEqual(recordDay([], 1440, [], RAN, RAN, true), RAN);
 });

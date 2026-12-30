@@ -1,4 +1,11 @@
 {
-  "entity": {"sensor": {"schedule_sync": {"default": "mdi:calendar-sync"}}},
-  "services": {"sync_zone": {"service": "mdi:calendar-sync"}}
+  "entity": {
+    "select": {"schedule": {"default": "mdi:calendar-multiple"}},
+    "sensor": {"schedule_sync": {"default": "mdi:calendar-sync"}}
+  },
+  "services": {
+    "save_schedule": {"service": "mdi:calendar-edit"},
+    "sync_zone": {"service": "mdi:calendar-sync"},
+    "use_schedule": {"service": "mdi:calendar-multiple"}
+  }
 }

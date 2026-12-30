@@ -10,6 +10,10 @@ three weeks:
 - both changed and they differ: conflict. The helper (HA) wins, it is pushed,
   and a notification is raised.
 
+Turning on another named schedule replaces the helper's week. Until Tado holds
+that week the zone is ``switching``: the helper is pushed whatever Tado says, so
+a half-sent switch is never read as an edit made in Tado.
+
 Echoes cannot loop. A pull sets ``last_synced`` before writing the helper, so
 the helper change it causes compares equal and is ignored. A push only
 finishes when Hijack's cached plan equals the target.
@@ -20,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components import persistent_notification
@@ -60,6 +64,12 @@ from .zones import Zone
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long to wait for Hijack to re-read a plan before switching anyway.
+REFRESH_TIMEOUT = 45
+# Hijack shows a write before Tado accepts it and puts a refused day back. For
+# this long after a switch, a day going back to its old blocks is a refusal.
+REFUSAL_WINDOW = timedelta(hours=1)
+
 
 class ZoneSync:
     """Sync engine for one zone."""
@@ -75,6 +85,8 @@ class ZoneSync:
         timetable_mode: str,
         debounce: float,
         confirm_timeout: float,
+        wanted: Callable[[], Week | None] = lambda: None,
+        on_week: Callable[[Week], None] = lambda _week: None,
     ) -> None:
         self.hass = hass
         self.zone = zone
@@ -84,6 +96,8 @@ class ZoneSync:
         self._mode = timetable_mode
         self._debounce = debounce
         self._confirm_timeout = confirm_timeout
+        self._wanted = wanted  # the week of the schedule that is on
+        self._on_week = on_week  # told when a pull changes that week
 
         self.status = STATUS_PENDING
         self.message: str | None = None
@@ -93,6 +107,11 @@ class ZoneSync:
         self.layout: str | None = None
         # What Tado's Early Start has been seen doing in this zone.
         self.early = EarlyStartLog()
+        # A schedule was turned on and Tado doesn't hold its week yet (stored).
+        self.switching = False
+        # Between asking for a switch and the helper holding the new week.
+        self._apply_queued = False
+        self._before_switch: tuple[Week, datetime] | None = None
 
         self._lock = asyncio.Lock()
         self._push_target: Week | None = None
@@ -153,6 +172,10 @@ class ZoneSync:
                 self.hass, [self.zone.calendar], self._calendar_changed
             )
         )
+        if self.switching:
+            # Stopped part-way through a switch: the helper may be the old week.
+            await self._run(self._apply)
+            return
         await self._run(self._initial_link)
 
     async def async_stop(self) -> None:
@@ -175,6 +198,7 @@ class ZoneSync:
             await self._write_helper(tado, create=True)
             self.last_synced = tado
             self._save()
+            self._on_week(tado)
             self._fire("created", days=[])
             self._set_status(STATUS_IN_SYNC, "Helper created from the Tado plan.")
             return
@@ -197,9 +221,100 @@ class ZoneSync:
                 )
             self.last_synced = tado
             self._save()
+            self._on_week(tado)
             self._set_status(STATUS_IN_SYNC, None)
             return
         await self._reconcile("start")
+
+    # ----- switching schedules ------------------------------------------------
+
+    @property
+    def writing_helper(self) -> bool:
+        """The helper change being reported is the engine's own."""
+        return self._writing_helper
+
+    @property
+    def apply_queued(self) -> bool:
+        """A switch is waiting to write the helper."""
+        return self._apply_queued
+
+    @callback
+    def mark_switching(self) -> None:
+        """Note a switch before it is stored, so a restart finishes it."""
+        self.switching = True
+        self._apply_queued = True
+        self._set_status(STATUS_PENDING, "Waiting to send to Tado.")
+
+    @callback
+    def async_apply(self) -> None:
+        """Put the schedule that is on into the helper and send it to Tado."""
+        self._spawn(self._run(self._apply))
+
+    async def _apply(self) -> None:
+        week = self._wanted()
+        self._apply_queued = False
+        if self._cancel_debounce:
+            self._cancel_debounce()
+            self._cancel_debounce = None
+        if week is None:
+            self.switching = False
+            await self._initial_link()
+            return
+        before = self.tado_state()[0] or self.last_synced
+        self._before_switch = (before, dt_util.utcnow()) if before else None
+        exists = self._helpers.get(self.zone.helper_id) is not None
+        await self._write_helper(week, create=not exists)
+        await self._reconcile("switch")
+
+    async def async_refresh(self) -> None:
+        """Re-read the plan from Tado and take in any edit made there."""
+
+        async def _do() -> None:
+            if self.zone.fetch_button:
+                await self._fetch_plan()
+            await self._reconcile("refresh")
+
+        await self._run(_do)
+
+    async def _fetch_plan(self) -> None:
+        def stamp() -> Any:
+            state = self.hass.states.get(self.zone.calendar)
+            return state.attributes.get("updated_at") if state else None
+
+        before, fetched = stamp(), asyncio.Event()
+
+        @callback
+        def _changed(_event: Event[EventStateChangedData]) -> None:
+            if stamp() != before:
+                fetched.set()
+
+        unsub = async_track_state_change_event(
+            self.hass, [self.zone.calendar], _changed
+        )
+        try:
+            await self.hass.services.async_call(
+                "button",
+                "press",
+                {ATTR_ENTITY_ID: self.zone.fetch_button},
+                blocking=True,
+            )
+            await asyncio.wait_for(fetched.wait(), REFRESH_TIMEOUT)
+        except TimeoutError:
+            _LOGGER.warning(
+                "%s: Tado plan was not re-read in time; using the cached one",
+                self.zone.climate,
+            )
+        finally:
+            unsub()
+
+    def _refused(self, tado: Week, helper: Week) -> bool:
+        """Tado went back to the week before the switch, in whole or in part."""
+        if self._before_switch is None or self.last_synced != helper:
+            return False
+        before, when = self._before_switch
+        if dt_util.utcnow() - when > REFUSAL_WINDOW:
+            return False
+        return all(tado[d] == before[d] for d in changed_days(tado, helper))
 
     # ----- triggers -----------------------------------------------------------
 
@@ -252,6 +367,8 @@ class ZoneSync:
                 await self._pull(
                     tado, created=self._helpers.get(self.zone.helper_id) is None
                 )
+                self.switching = False
+                self._save()
             elif direction == "push":
                 helper = self.helper_week()
                 if helper is None:
@@ -282,6 +399,8 @@ class ZoneSync:
                     raise
 
     async def _reconcile(self, source: str) -> None:
+        if self._apply_queued:
+            return  # the switch about to run settles both sides
         tado, _ = self.tado_state()
         helper = self.helper_week()
         if helper is None:
@@ -296,11 +415,23 @@ class ZoneSync:
         tado_changed = last is None or tado != last
 
         if helper == tado:
-            if last != helper:
+            if last != helper or self.switching:
                 self.last_synced = helper
+                self.switching = False
                 self._save()
             self._set_status(STATUS_IN_SYNC, None)
-        elif helper_changed and not tado_changed:
+        elif self._refused(tado, helper):
+            # Keep the schedule here and send it again at the next chance.
+            self.last_synced = tado
+            self.switching = True
+            self._save()
+            message = (
+                "Tado refused part of the new schedule. It is sent again when the "
+                "plan is next read, or run sync_zone with push."
+            )
+            self._notify("error", f"{self.friendly_name}: {message}")
+            self._set_status(STATUS_ERROR, message)
+        elif self.switching or (helper_changed and not tado_changed):
             await self._push(helper)
         elif tado_changed and not helper_changed:
             await self._pull(tado)
@@ -320,6 +451,7 @@ class ZoneSync:
         self.last_synced = tado  # before the write, so its echo is ignored
         self._save()
         await self._write_helper(tado, create=created)
+        self._on_week(tado)
         self.last_pull = dt_util.utcnow()
         self._fire("pulled", days=days)
         self._set_status(STATUS_IN_SYNC, None)
@@ -329,6 +461,7 @@ class ZoneSync:
         writes = plan_writes(target, tado, timetable, self._mode)
         if not writes:
             self.last_synced = target
+            self.switching = False
             self._save()
             self._set_status(STATUS_IN_SYNC, None)
             return
@@ -355,6 +488,7 @@ class ZoneSync:
         finally:
             self._push_target = None
         self.last_synced = target
+        self.switching = False
         self._save()
         self.last_push = dt_util.utcnow()
         self._fire("pushed", days=days, conflict=conflict, calls=len(writes))

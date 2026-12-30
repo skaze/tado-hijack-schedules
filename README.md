@@ -5,6 +5,7 @@ Edit Tado heating schedules from Home Assistant, and keep them in step with the 
 - **One schedule helper per room** (`schedule.heating_<room>`), seeded from the room's current Tado weekly plan. Each block carries its temperature; gaps are heating off.
 - **Two-way sync.** Edit the helper (with the card, HA's helper dialog or an automation) and the change goes to Tado. Edit in the Tado app and the helper follows.
 - **A dashboard card** showing every room across 24 hours, plus a per-room editor: drag block edges (15-minute snap), tap a block to set a temperature or turn it off, split and merge blocks, copy a day to other days and rooms, review the changes and then save.
+- **Named schedules** for the house. **Normal** is the main one; add as many others as you like (Home all day, Warm, …) and switch between them without losing any. See [Named schedules](#named-schedules).
 - **Day layouts.** Edit a room as **Mon–Sun** (one schedule), **Mon–Fri · Sat · Sun** (three periods) or **Each day** (seven), chosen with **Select** in the room. The room shows one lane per period; tap a lane to edit that period under it. Editing a period writes all its days, and Tado can stay on its seven-day timetable. Choosing a layout takes effect straight away and never changes the schedule; if the days in a period differ, the editor says so, and an edit you then make applies to the whole period.
 - **Save or discard one room**: when an open room has unsaved changes, its own **Save** and **Discard** sit beside its status; the bar at the bottom still saves or discards every room.
 - **Copy a whole schedule** from one room to others (week and layout), as well as a day or group of days. Copying into a day that belongs to a set (Mon–Fri, Mon–Sun) changes the whole set in that room's grouping; the panel shows what each room will get, and each target room is marked unsaved with its own Save until it is sent to Tado.
@@ -20,6 +21,23 @@ It sits on top of [Tado Hijack](https://github.com/banter240/tado_hijack), which
 | House view | Room editor |
 | --- | --- |
 | ![House view](docs/house.png) | ![Room editor](docs/room.png) |
+
+## Named schedules
+
+![A named schedule](docs/schedules.png)
+
+Each schedule is a tab in the card, with a dot on the one that is on. **Normal** starts as whatever each room runs today.
+
+- **Make one** with **+ New**: copy any schedule, optionally warmer or cooler by up to 5° in the rooms you pick, or with each room's Saturday used every day (for holidays at home).
+- **As Normal or own times.** In every schedule but Normal, a room either follows Normal, later edits included, or has its own times. Editing a room gives it its own times; **As Normal** puts it back. A thin strip under a bar shows Normal where the two differ.
+- **Switch** with **Use …**: until you switch back, until the end of a day, or between two dates. Normal comes back by itself, or with one tap on **Back to Normal**. One room can be on a different schedule from the house; the next whole-house switch ends that.
+- **Record.** Run the heating by hand for a day, then **Record** turns what the rooms were set to into the schedule you're viewing, for you to look over and save. It reads Home Assistant's history, so any of the last few days works, not only today. Time when everyone was out, and the rest of today, keep the schedule's own times, and a head start from Early Start isn't recorded.
+- **Copy** in a room can copy a day or the week into another schedule.
+- **Away** is its own tab, with each room's away temperature. Tado still turns it on by itself, over whichever schedule is on.
+
+How it works: the schedule helpers, and so Tado, always hold the schedule that is on. An edit made anywhere, the Tado app included, therefore belongs to that schedule. Before a switch, the rooms that will change have their plans re-read from Tado (1–2 API calls each), so a recent edit in the app is filed under the old schedule rather than lost. If Tado refuses part of a switch, the room shows an error and nothing is copied back into your schedules; the missing part is sent again when the plan next changes in Hijack's cache, or with `sync_zone` and `direction: push`.
+
+Don't also write whole schedules to Tado from your own scripts (`tado_hijack.set_schedule`): that counts as an edit to whichever schedule is on. Use the services below.
 
 ## Requirements
 
@@ -76,11 +94,15 @@ For each room the integration remembers the week that both sides last agreed on 
 ## Entities, events, service
 
 - `sensor.<room>_schedule_sync`, attached to the Tado room device: `in_sync`, `pending`, `pushing`, `waiting_for_tado`, `conflict` or `error`. Attributes give the linked helper, the last push and pull, and the last message.
-- Event `tado_hijack_schedules_event`, with `type` one of `created`, `pulled`, `pushed`, `conflict`, `error` or `linked`, plus `climate`, `helper`, `zone`, `days` and `message`. Use it to send notifications your own way.
+- `select.heating_schedule`: the schedule the house is on. Choosing an option switches until something else is chosen. Attributes: `until`, `exceptions` and `planned`. Use it as a trigger for anything that should follow the schedule, such as hot water.
+- Service `tado_hijack_schedules.use_schedule` (`schedule` by name, optional `entity_id`, `start`, `until`).
+- Service `tado_hijack_schedules.save_schedule` (`schedule`, `entity_id`, `plan`) sets one room's times in a schedule, creating it if needed. `plan` has the shape of the `plan` attribute on Hijack's `calendar.*_zone_plan`.
+- Event `tado_hijack_schedules_event`, with `type` one of `created`, `pulled`, `pushed`, `conflict`, `error`, `linked` or `switched`, plus `climate`, `helper`, `zone`, `days` and `message`. `switched` has `schedule`, `previous`, `until` and `rooms` instead. Use it to send notifications your own way.
 - Service `tado_hijack_schedules.sync_zone` (`entity_id`, `direction: reconcile | pull | push`). `pull` also recreates a deleted helper.
 - Websocket commands used by the card: `tado_hijack_schedules/zones`, `/subscribe`, and `/save` (admin only). `/save` takes `climate` plus any of `week`, `layout` (`one_day`, `three_day` or `seven_day`) and `away_temperature` (°C, 0 is frost protection).
 - `/save` also takes `early_start` (true/false), written through Hijack's `switch.<room>_early_start`. What's been learned about each room's warm-ups is stored with the sync state and logged when it changes.
-- Layouts are stored with the integration's sync state, so every device sees the same one. The away temperature is written through Tado Hijack's `number.<room>_away_temperature`.
+- `/save` takes `schedule` (an id; the one the room is on if left out), and a `week` of null puts the room back to As Normal. `/schedule/create`, `/rename`, `/delete`, `/use` and `/cancel_plan` (admin only) manage the schedules.
+- Layouts and named schedules are stored with the integration's sync state, so every device sees the same ones. The away temperature is written through Tado Hijack's `number.<room>_away_temperature`.
 
 ## Notes and limits
 

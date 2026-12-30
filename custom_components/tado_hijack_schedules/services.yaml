@@ -15,3 +15,38 @@ sync_zone:
             - reconcile
             - pull
             - push
+use_schedule:
+  fields:
+    schedule:
+      required: true
+      example: Normal
+      selector:
+        text:
+    entity_id:
+      selector:
+        entity:
+          domain: climate
+          integration: tado_hijack
+          multiple: true
+    start:
+      selector:
+        date:
+    until:
+      selector:
+        date:
+save_schedule:
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: climate
+          integration: tado_hijack
+    plan:
+      required: true
+      selector:
+        object:

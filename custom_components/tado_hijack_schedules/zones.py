@@ -86,3 +86,16 @@ def discover_zones(hass: HomeAssistant) -> dict[str, Zone]:
             heating_power=power.entity_id if power else None,
         )
     return dict(sorted(zones.items()))
+
+
+def find_presence(hass: HomeAssistant) -> str | None:
+    """Hijack's binary sensor for whether anyone is home (off means away)."""
+    for entry in er.async_get(hass).entities.values():
+        if (
+            entry.platform == HIJACK_DOMAIN
+            and entry.domain == "binary_sensor"
+            and not entry.disabled_by
+            and (entry.unique_id or "").endswith("presence_state")
+        ):
+            return entry.entity_id
+    return None

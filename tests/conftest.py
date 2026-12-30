@@ -56,12 +56,14 @@ class FakeHijack:
         }
         self.calls: list[dict[str, Any]] = []
         self.fetches = 0
+        self.updates = 0
         self.accept_writes = True
         self.away_calls: list[float] = []
         self.switch_calls: list[tuple[str, str]] = []
 
     def publish(self) -> None:
         """Write the calendar state as Hijack would."""
+        self.updates += 1
         self.hass.states.async_set(
             CALENDAR,
             "on",
@@ -69,6 +71,7 @@ class FakeHijack:
                 "friendly_name": "Tado Winnie’s Room Weekly Plan",
                 "timetable": self.timetable,
                 "plan": copy.deepcopy(self.plans[self.timetable]),
+                "updated_at": self.updates,
             },
         )
 
