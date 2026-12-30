@@ -190,10 +190,18 @@ async def test_refused_write_never_reaches_a_schedule(
     assert hijack.calls == []  # no retry storm
     assert _book(integration).week(hot, CLIMATE) == HOT_WEEK
     assert _helper(hass) == HOT_WEEK
-    # The next read of the plan sends the missing day again.
+    # A second refused day arriving just after doesn't start a retry loop.
+    plan["tuesday"] = tado_blocks(NORMAL_WEEK["tuesday"])
     hijack.publish()
     await _settle(hass)
-    assert [c["days"] for c in hijack.calls] == [["monday"]]
+    assert hijack.calls == []
+    assert hass.states.get(STATUS).state == "error"
+    # Later, the next change in the plan sends the missing days again.
+    sync = integration.runtime_data.syncs[CLIMATE]
+    sync._refused_at -= timedelta(minutes=20)
+    hijack.publish()
+    await _settle(hass)
+    assert [c["days"] for c in hijack.calls] == [["monday", "tuesday"]]
     assert _tado(hass) == HOT_WEEK
     assert hass.states.get(STATUS).state == "in_sync"
 

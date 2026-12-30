@@ -69,6 +69,8 @@ REFRESH_TIMEOUT = 45
 # Hijack shows a write before Tado accepts it and puts a refused day back. For
 # this long after a switch, a day going back to its old blocks is a refusal.
 REFUSAL_WINDOW = timedelta(hours=1)
+# Refused days come back one at a time, so don't send again until they settle.
+REFUSAL_RETRY = timedelta(minutes=15)
 
 
 class ZoneSync:
@@ -112,6 +114,7 @@ class ZoneSync:
         # Between asking for a switch and the helper holding the new week.
         self._apply_queued = False
         self._before_switch: tuple[Week, datetime] | None = None
+        self._refused_at: datetime | None = None
 
         self._lock = asyncio.Lock()
         self._push_target: Week | None = None
@@ -262,6 +265,7 @@ class ZoneSync:
             return
         before = self.tado_state()[0] or self.last_synced
         self._before_switch = (before, dt_util.utcnow()) if before else None
+        self._refused_at = None
         exists = self._helpers.get(self.zone.helper_id) is not None
         await self._write_helper(week, create=not exists)
         await self._reconcile("switch")
@@ -306,6 +310,13 @@ class ZoneSync:
             )
         finally:
             unsub()
+
+    def _backing_off(self) -> bool:
+        """Tado refused a switch moments ago."""
+        return (
+            self._refused_at is not None
+            and dt_util.utcnow() - self._refused_at < REFUSAL_RETRY
+        )
 
     def _refused(self, tado: Week, helper: Week) -> bool:
         """Tado went back to the week before the switch, in whole or in part."""
@@ -424,13 +435,17 @@ class ZoneSync:
             # Keep the schedule here and send it again at the next chance.
             self.last_synced = tado
             self.switching = True
+            self._refused_at = dt_util.utcnow()
             self._save()
             message = (
                 "Tado refused part of the new schedule. It is sent again when the "
-                "plan is next read, or run sync_zone with push."
+                "plan next changes, or run sync_zone with push."
             )
             self._notify("error", f"{self.friendly_name}: {message}")
             self._set_status(STATUS_ERROR, message)
+        elif self.switching and source == "tado" and self._backing_off():
+            self.last_synced = tado
+            self._save()
         elif self.switching or (helper_changed and not tado_changed):
             await self._push(helper)
         elif tado_changed and not helper_changed:
